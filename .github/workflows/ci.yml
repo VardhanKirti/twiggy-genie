@@ -1,0 +1,41 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: twiggy }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck (api, core, web)
+        run: pnpm -r typecheck
+      - name: Unit + integration + adversarial tests (PGlite)
+        run: pnpm -r test
+      # Same suites against real PostgreSQL, where row locks and concurrent placement are genuinely exercised.
+      # NOT yet verified locally (no Postgres available in the dev environment): treat the first CI result as the evidence.
+      - name: Integration tests on real PostgreSQL
+        run: pnpm --filter @twiggy/api test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/twiggy
+      - name: Build web
+        run: pnpm --filter @twiggy/web build
+      - name: Browser end-to-end (Playwright, installed Chrome)
+        run: pnpm --filter @twiggy/web e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: playwright-report, path: apps/web/playwright-report }
+      - name: Dependency audit (production deps)
+        run: pnpm audit --prod --audit-level high

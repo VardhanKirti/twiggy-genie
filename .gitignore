@@ -3,6 +3,12 @@ dist
 .env
 .env.local
 *.log
-.pglite
+.pglite*
 .next
 coverage
+*.tsbuildinfo
+apps/web/next-env.d.ts
+apps/web/playwright-report
+apps/web/test-results
+apps/web/.e2e-db
+apps/web/lighthouse-results/*.tmp

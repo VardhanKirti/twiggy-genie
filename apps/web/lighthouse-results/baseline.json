@@ -1,0 +1,498 @@
+{
+ "lighthouse": "13.9.1",
+ "run_at": "2026-12-21T09:21:07.499Z",
+ "base": "http://localhost:3100",
+ "note": "Production build, localhost, simulated throttling (mobile) / none (desktop preset). Not a field measurement.",
+ "results": [
+  {
+   "page": "home (logged out)",
+   "form": "mobile",
+   "url": "/",
+   "scores": {
+    "performance": 55,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 1060,
+    "lcp_ms": 5824,
+    "tbt_ms": 16,
+    "cls": 0.882,
+    "si_ms": 1060
+   },
+   "failing": [
+    "largest-contentful-paint (15)",
+    "cumulative-layout-shift (3)",
+    "errors-in-console (0)",
+    "interactive (66)",
+    "layout-shifts (0)",
+    "unused-javascript (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (0)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/"
+  },
+  {
+   "page": "login",
+   "form": "mobile",
+   "url": "/login",
+   "scores": {
+    "performance": 95,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 928,
+    "lcp_ms": 928,
+    "tbt_ms": 63,
+    "cls": 0.133,
+    "si_ms": 928
+   },
+   "failing": [
+    "max-potential-fid (77)",
+    "cumulative-layout-shift (81)",
+    "errors-in-console (0)",
+    "interactive (71)",
+    "layout-shifts (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/login"
+  },
+  {
+   "page": "signup",
+   "form": "mobile",
+   "url": "/signup",
+   "scores": {
+    "performance": 94,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 916,
+    "lcp_ms": 916,
+    "tbt_ms": 80,
+    "cls": 0.138,
+    "si_ms": 916
+   },
+   "failing": [
+    "max-potential-fid (89)",
+    "cumulative-layout-shift (79)",
+    "errors-in-console (0)",
+    "interactive (67)",
+    "layout-shifts (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/signup"
+  },
+  {
+   "page": "home (logged in)",
+   "form": "mobile",
+   "url": "/",
+   "scores": {
+    "performance": 77,
+    "accessibility": 96,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 1059,
+    "lcp_ms": 1059,
+    "tbt_ms": 13,
+    "cls": 0.645,
+    "si_ms": 1059
+   },
+   "failing": [
+    "cumulative-layout-shift (9)",
+    "errors-in-console (0)",
+    "interactive (89)",
+    "layout-shifts (0)",
+    "link-name (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/"
+  },
+  {
+   "page": "restaurant menu",
+   "form": "mobile",
+   "url": "/r/R001",
+   "scores": {
+    "performance": 86,
+    "accessibility": 95,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 908,
+    "lcp_ms": 908,
+    "tbt_ms": 25,
+    "cls": 0.269,
+    "si_ms": 908
+   },
+   "failing": [
+    "cumulative-layout-shift (45)",
+    "errors-in-console (0)",
+    "interactive (65)",
+    "layout-shifts (0)",
+    "link-name (0)",
+    "unused-javascript (50)",
+    "bf-cache (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/r/R001"
+  },
+  {
+   "page": "orders",
+   "form": "mobile",
+   "url": "/orders",
+   "scores": {
+    "performance": 99,
+    "accessibility": 95,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 909,
+    "lcp_ms": 909,
+    "tbt_ms": 15,
+    "cls": 0.062,
+    "si_ms": 909
+   },
+   "failing": [
+    "errors-in-console (0)",
+    "link-name (0)",
+    "unused-javascript (50)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/orders"
+  },
+  {
+   "page": "profile",
+   "form": "mobile",
+   "url": "/profile",
+   "scores": {
+    "performance": 96,
+    "accessibility": 96,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 908,
+    "lcp_ms": 908,
+    "tbt_ms": 17,
+    "cls": 0.119,
+    "si_ms": 908
+   },
+   "failing": [
+    "cumulative-layout-shift (84)",
+    "errors-in-console (0)",
+    "interactive (67)",
+    "layout-shifts (0)",
+    "link-name (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/profile"
+  },
+  {
+   "page": "eval dashboard",
+   "form": "mobile",
+   "url": "/dev/evals",
+   "scores": {
+    "performance": 72,
+    "accessibility": 96,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 908,
+    "lcp_ms": 6571,
+    "tbt_ms": 35,
+    "cls": 0.138,
+    "si_ms": 908
+   },
+   "failing": [
+    "largest-contentful-paint (8)",
+    "cumulative-layout-shift (79)",
+    "errors-in-console (0)",
+    "interactive (58)",
+    "layout-shifts (0)",
+    "link-name (0)",
+    "unused-javascript (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (0)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/dev/evals"
+  },
+  {
+   "page": "home (logged out)",
+   "form": "desktop",
+   "url": "/",
+   "scores": {
+    "performance": 76,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 287,
+    "lcp_ms": 1118,
+    "tbt_ms": 0,
+    "cls": 0.604,
+    "si_ms": 287
+   },
+   "failing": [
+    "cumulative-layout-shift (10)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (0)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/"
+  },
+  {
+   "page": "login",
+   "form": "desktop",
+   "url": "/login",
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 244,
+    "lcp_ms": 244,
+    "tbt_ms": 0,
+    "cls": 0.051,
+    "si_ms": 244
+   },
+   "failing": [
+    "errors-in-console (0)",
+    "unused-javascript (50)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/login"
+  },
+  {
+   "page": "signup",
+   "form": "desktop",
+   "url": "/signup",
+   "scores": {
+    "performance": 96,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 247,
+    "lcp_ms": 247,
+    "tbt_ms": 0,
+    "cls": 0.124,
+    "si_ms": 247
+   },
+   "failing": [
+    "cumulative-layout-shift (83)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/signup"
+  },
+  {
+   "page": "home (logged in)",
+   "form": "desktop",
+   "url": "/",
+   "scores": {
+    "performance": 81,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 287,
+    "lcp_ms": 287,
+    "tbt_ms": 0,
+    "cls": 0.401,
+    "si_ms": 287
+   },
+   "failing": [
+    "cumulative-layout-shift (25)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (50)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/"
+  },
+  {
+   "page": "restaurant menu",
+   "form": "desktop",
+   "url": "/r/R001",
+   "scores": {
+    "performance": 80,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 248,
+    "lcp_ms": 248,
+    "tbt_ms": 0,
+    "cls": 0.447,
+    "si_ms": 248
+   },
+   "failing": [
+    "cumulative-layout-shift (20)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (50)",
+    "bf-cache (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/r/R001"
+  },
+  {
+   "page": "orders",
+   "form": "desktop",
+   "url": "/orders",
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 247,
+    "lcp_ms": 247,
+    "tbt_ms": 0,
+    "cls": 0.023,
+    "si_ms": 247
+   },
+   "failing": [
+    "errors-in-console (0)",
+    "unused-javascript (50)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (50)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/orders"
+  },
+  {
+   "page": "profile",
+   "form": "desktop",
+   "url": "/profile",
+   "scores": {
+    "performance": 80,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 246,
+    "lcp_ms": 1119,
+    "tbt_ms": 0,
+    "cls": 0.374,
+    "si_ms": 246
+   },
+   "failing": [
+    "cumulative-layout-shift (28)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (0)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/profile"
+  },
+  {
+   "page": "eval dashboard",
+   "form": "desktop",
+   "url": "/dev/evals",
+   "scores": {
+    "performance": 72,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 100
+   },
+   "metrics": {
+    "fcp_ms": 270,
+    "lcp_ms": 1281,
+    "tbt_ms": 0,
+    "cls": 0.965,
+    "si_ms": 305
+   },
+   "failing": [
+    "largest-contentful-paint (87)",
+    "cumulative-layout-shift (2)",
+    "errors-in-console (0)",
+    "layout-shifts (0)",
+    "unused-javascript (0)",
+    "cls-culprits-insight (0)",
+    "document-latency-insight (50)",
+    "legacy-javascript-insight (0)",
+    "network-dependency-tree-insight (0)",
+    "render-blocking-insight (0)"
+   ],
+   "finalUrl": "http://localhost:3100/dev/evals"
+  }
+ ]
+}

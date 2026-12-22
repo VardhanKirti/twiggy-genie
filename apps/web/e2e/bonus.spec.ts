@@ -1,0 +1,100 @@
+import { expect, expectNoSeriousA11y, signUp, test, tool } from "./fixtures";
+import type { BrowserContext } from "@playwright/test";
+
+interface MenuDish { dish_id: string; name: string; veg_type: string; allergens: string[]; orderable: boolean }
+
+/** An open Bengaluru restaurant with a non-veg dish (host-orderable) and peanut-free veg dishes (guest-orderable). */
+async function pickRestaurant(host: BrowserContext) {
+  const list = (await (await host.request.get("/api/catalog/restaurants?city=Bengaluru")).json()) as { restaurants: { restaurant_id: string; is_open: boolean }[] };
+  for (const r of list.restaurants.filter((x) => x.is_open)) {
+    const { body } = await tool<{ menu: MenuDish[] }>(host, "get_menu", { restaurant_id: r.restaurant_id });
+    const nonveg = body.menu.some((d) => d.veg_type === "nonveg" && d.orderable);
+    const veg = body.menu.filter((d) => d.veg_type === "veg" && d.orderable && !d.allergens.includes("peanut")).length >= 1;
+    if (nonveg && veg) return r.restaurant_id;
+  }
+  throw new Error("no suitable restaurant in dataset");
+}
+
+test.describe("time-of-day shelf", () => {
+  test("logged-in home shows a 'Good for …' shelf with data-backed reasons and the weather state", async ({ page, context }) => {
+    await signUp(context, { diet: "nonveg", allergens: [] });
+    await page.goto("/");
+    const shelf = page.getByRole("region", { name: /^Good for / });
+    await expect(shelf).toBeVisible();
+    await expect(shelf.getByText(/A typical .* dish/).first()).toBeVisible();
+    await expect(shelf.getByText(/Open-Meteo|Weather unavailable/)).toBeVisible(); // honest either way
+    await expect(shelf.getByText(/never widened/)).toBeVisible();
+    await expectNoSeriousA11y(page, "home with Right-now shelf");
+  });
+});
+
+test.describe("group ordering", () => {
+  test("host + guest: shared-meal safety, live board, host-only checkout, placed for everyone", async ({ browser, page, context }) => {
+    await signUp(context, { diet: "nonveg", allergens: [], budget: 100000 });
+    const rid = await pickRestaurant(context);
+    await page.goto(`/r/${rid}`);
+    await page.getByRole("button", { name: "Order together" }).click();
+    await expect(page).toHaveURL(/\/groups\/grp_/);
+    const groupPath = new URL(page.url()).pathname;
+    const invite = await page.getByLabel("Invite link").inputValue();
+    expect(invite).toMatch(/\/g\/grp_/);
+
+    // guest: vegetarian + peanut allergy, in a separate browser context
+    const gctx = await browser.newContext({ baseURL: "http://localhost:3100" }); const gpage = await gctx.newPage();
+    await signUp(gctx, { diet: "veg", allergens: ["peanut"] });
+    await gpage.goto(new URL(invite).pathname);
+    await expect(gpage.getByRole("heading", { name: /Join .*group order/ })).toBeVisible();
+    await expect(gpage.getByText(/Other members never see your allergens/)).toBeVisible();
+    await gpage.getByRole("button", { name: "Join group order" }).click();
+    await expect(gpage).toHaveURL(/\/groups\/grp_/);
+    // guest's list only offers dishes safe for the guest; add one
+    await gpage.getByRole("button", { name: /^More / }).first().click();
+    await expect(gpage.getByLabel("1 selected")).toBeVisible();
+    await expectNoSeriousA11y(gpage, "group page");
+
+    // host sees the guest's choice live (polling) and cannot add a non-veg dish: unsafe for the guest
+    await expect(page.getByRole("complementary", { name: "Group summary" }).getByText(/× /).first()).toBeVisible({ timeout: 15_000 });
+    await page.locator("li", { has: page.locator('svg[aria-label="Non-vegetarian"]') }).first().getByRole("button", { name: /^More / }).click();
+    const alert = page.locator("[role=alert]", { hasText: "isn't safe for everyone" });
+    await expect(alert).toBeVisible();
+    await expect(alert).not.toContainText(/peanut|allerg|vegetarian/i); // never reveals whose rule blocked it
+
+    // host adds a safe dish, then finalizes → normal checkout → place
+    await page.locator("li", { has: page.locator('svg[aria-label="Vegetarian"], svg[aria-label="Vegetarian, Jain-friendly"]') }).first().getByRole("button", { name: /^More / }).click();
+    await page.getByRole("button", { name: /Finalize/ }).click();
+    await expect(page).toHaveURL(/\/checkout/);
+    await expect(page.getByRole("region", { name: "Order Safety Receipt" })).toBeVisible();
+    await page.getByRole("button", { name: /^Place order/ }).click();
+    await expect(page).toHaveURL(/\/orders\/ord_/);
+
+    // the guest sees the group as placed but cannot open the host's order
+    await gpage.reload();
+    await expect(gpage.getByText("The host placed the order")).toBeVisible({ timeout: 15_000 });
+    await expect(gpage.getByRole("button", { name: /Finalize/ })).toHaveCount(0);
+    await page.goto(groupPath);
+    await expect(page.getByRole("link", { name: "Track the order" })).toBeVisible();
+    await gctx.close();
+  });
+
+  test("strangers can't open a group; rotating the invite kills the old link", async ({ browser, page, context }) => {
+    await signUp(context, { diet: "nonveg", allergens: [] });
+    const rid = await pickRestaurant(context);
+    await page.goto(`/r/${rid}`);
+    await page.getByRole("button", { name: "Order together" }).click();
+    await expect(page).toHaveURL(/\/groups\/grp_/);
+    const groupPath = new URL(page.url()).pathname;
+    const oldInvite = await page.getByLabel("Invite link").inputValue();
+    await page.getByRole("button", { name: "New invite link" }).click();
+    await expect(page.getByLabel("Invite link")).not.toHaveValue(oldInvite);
+
+    const other = await browser.newContext({ baseURL: "http://localhost:3100" }); const op = await other.newPage();
+    await signUp(other, { diet: "nonveg", allergens: [] });
+    await op.goto(groupPath);
+    await expect(op.getByRole("heading", { name: "Group not found" })).toBeVisible();
+    await op.goto(new URL(oldInvite).pathname);
+    await expect(op.getByRole("heading", { name: "This invite isn't valid" })).toBeVisible();
+    await op.goto(new URL(await page.getByLabel("Invite link").inputValue()).pathname);
+    await expect(op.getByRole("button", { name: "Join group order" })).toBeVisible();
+    await other.close();
+  });
+});

@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/bricolage-grotesque";
+
+/* Twiggy Genie visual identity: a warm kitchen-paper canvas, deep-leaf ink, turmeric highlights.
+   Spice is the only place red appears, so "red" always means heat (or an error), never decoration. */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Inter Variable", ui-sans-serif, sans-serif;
+  --color-cream: #faf5ea;
+  --color-paper: #fffdf8;
+  --color-ink: #17241d;
+  --color-muted: #55635a;
+  --color-line: #e6ddc9;
+  --color-leaf: #1f6b45;
+  --color-leaf-dark: #134a2f;
+  --color-sage: #dfeadd;
+  --color-saffron: #f2a93b;
+  --color-saffron-soft: #fde9c4;
+  --color-chili: #b83a22;
+  --color-chili-soft: #fbe1da;
+  --color-sky: #1c5f8a;
+  --color-sky-soft: #dcebf5;
+  --radius-card: 1.25rem;
+  --shadow-card: 0 1px 0 rgb(23 36 29 / 0.04), 0 8px 24px -12px rgb(23 36 29 / 0.18);
+}
+
+html { background: var(--color-cream); color: var(--color-ink); scrollbar-gutter: stable; }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; min-height: 100dvh; }
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.015em; }
+
+:focus-visible { outline: 3px solid var(--color-sky); outline-offset: 2px; border-radius: 6px; }
+.skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--color-ink); color: #fff; padding: .6rem 1rem; border-radius: .6rem; }
+.skip-link:focus { left: 8px; }
+
+.tile-grain { background-image: radial-gradient(rgb(255 255 255 / .22) 1px, transparent 1.2px); background-size: 9px 9px; }
+
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgb(31 107 69 / .45); } 100% { box-shadow: 0 0 0 14px rgb(31 107 69 / 0); } }
+.pulse-ring { animation: pulse-ring 1.8s ease-out infinite; }
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+.skeleton { position: relative; overflow: hidden; background: #eadfc6; border-radius: .75rem; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent); animation: shimmer 1.4s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

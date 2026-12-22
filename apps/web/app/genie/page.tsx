@@ -1,0 +1,110 @@
+"use client";
+import { useQueryClient } from "@tanstack/react-query";
+import { Send, Sparkles, Square } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CandidatesCard, CartCard, ConstraintChips, OfferCard, OrderCard, PreviewCard, Suggestions, ToolTimeline } from "@/components/genie/Cards";
+import { Button, Empty, Notice, Skeleton } from "@/components/ui";
+import { api } from "@/lib/api";
+import { applyEvent, newAssistant, streamChat, type AssistantMsg, type ChatMsg } from "@/lib/genie";
+import { qk, useMe } from "@/lib/hooks";
+
+const CONV_KEY = "tg.genie.conversation";
+const FRIENDLY: Record<string, string> = {
+  LLM_UNAVAILABLE: "Genie's language model is unavailable right now. Nothing was changed. You can still browse and order from the menus.",
+  RATE_LIMITED: "You're sending messages a little fast. Wait a moment and try again.",
+};
+let seq = 0; const uid = () => `m${Date.now().toString(36)}${seq++}`;
+
+export default function GeniePage() {
+  const me = useMe(); const qc = useQueryClient();
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]); const [conv, setConv] = useState<string | undefined>(); const [busy, setBusy] = useState(false); const [text, setText] = useState(""); const [loading, setLoading] = useState(true);
+  const abort = useRef<AbortController | null>(null); const endRef = useRef<HTMLDivElement>(null);
+
+  // restore the conversation's text (cards are live data and are not replayed)
+  useEffect(() => {
+    if (!me.data) return; const id = sessionStorage.getItem(CONV_KEY);
+    if (!id) { setLoading(false); return; }
+    api.get<{ messages: { role: "user" | "assistant"; text: string }[] }>(`/api/genie/conversations/${id}`)
+      .then((r) => { setConv(id); setMsgs(r.messages.map((m) => (m.role === "user" ? { id: uid(), role: "user" as const, text: m.text } : { ...newAssistant(uid()), text: m.text, done: true }))); })
+      .catch(() => sessionStorage.removeItem(CONV_KEY)).finally(() => setLoading(false));
+  }, [me.data]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [msgs]);
+  useEffect(() => () => abort.current?.abort(), []);
+
+  const send = useCallback(async (input: { message?: string; action?: "approve" | "decline" }) => {
+    if (busy) return;
+    const userText = input.message ?? (input.action === "approve" ? "Approve this order" : "Not yet");
+    const aid = uid(); setBusy(true);
+    setMsgs((m) => [...m, { id: uid(), role: "user", text: userText }, newAssistant(aid)]);
+    const ctl = new AbortController(); abort.current = ctl;
+    let cid = conv;
+    for await (const e of streamChat({ conversation_id: cid, ...input }, ctl.signal)) {
+      if (e.type === "start") { cid = e.conversation_id; setConv(cid); sessionStorage.setItem(CONV_KEY, cid); continue; }
+      setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" ? applyEvent(m, e) : m)));
+      if (e.type === "cart" || e.type === "preview" || e.type === "order") void qc.invalidateQueries({ queryKey: qk.cart });
+      if (e.type === "order") void qc.invalidateQueries({ queryKey: qk.orders });
+    }
+    setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" && !m.done ? { ...m, done: true } : m)));
+    void qc.invalidateQueries({ queryKey: qk.cart });
+    setBusy(false); abort.current = null;
+  }, [busy, conv, qc]);
+
+  const submit = () => { const t = text.trim(); if (!t || busy) return; setText(""); void send({ message: t }); };
+  const stop = () => { abort.current?.abort(); };
+  const reset = () => { abort.current?.abort(); sessionStorage.removeItem(CONV_KEY); setConv(undefined); setMsgs([]); setBusy(false); };
+
+  if (me.isLoading) return <Skeleton className="h-96" />;
+  if (!me.data) return <Empty icon={<Sparkles />} title="Meet Genie" action={<Link href="/login?next=/genie"><Button>Log in to chat</Button></Link>}>Genie finds food that fits your diet, allergens and budget, then waits for your approval before ordering.</Empty>;
+
+  const lastPreviewId = [...msgs].reverse().find((m): m is AssistantMsg => m.role === "assistant" && !!m.preview && !m.order)?.id;
+  const lastId = msgs.at(-1)?.id;
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-9rem)] max-w-3xl flex-col">
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-3xl font-extrabold"><Sparkles className="size-7 text-saffron" aria-hidden />Genie</h1>
+          <p className="mt-1 text-sm text-muted">Ask in your own words. Genie only suggests dishes that pass your safety profile ({me.data.profile.diet === "nonveg" ? "non-veg" : me.data.profile.diet}{me.data.profile.allergens.length ? `, no ${me.data.profile.allergens.join(", ").replaceAll("_", " ")}` : ""}) and never orders without your approval. Delivery and payment are simulated.</p>
+        </div>
+        {msgs.length > 0 && <Button variant="ghost" onClick={reset} className="shrink-0 whitespace-nowrap">New chat</Button>}
+      </header>
+
+      <div role="log" aria-live="polite" aria-relevant="additions text" aria-label="Conversation with Genie" className="mt-5 flex-1 space-y-5 pb-4">
+        {loading ? <Skeleton className="h-40" /> : msgs.length === 0 ? (
+          <div className="space-y-3 rounded-card border border-line bg-paper p-5">
+            <p className="font-semibold">Try asking:</p>
+            <Suggestions onPick={(t) => void send({ message: t })} disabled={busy} />
+          </div>
+        ) : msgs.map((m) => m.role === "user" ? (
+          <div key={m.id} className="flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-leaf px-4 py-2.5 text-white">{m.text}</p></div>
+        ) : (
+          <article key={m.id} className="max-w-full space-y-3" aria-label="Genie's reply">
+            <ConstraintChips c={m.constraints} />
+            {m.degraded && <p className="text-xs text-muted">The request classifier was unavailable, so Genie used a simpler reading of your message.</p>}
+            {m.text ? <p className="whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-line bg-paper px-4 py-2.5">{m.text}</p>
+              : !m.done && <p className="inline-flex items-center gap-2 rounded-2xl border border-line bg-paper px-4 py-2.5 text-muted" role="status"><span className="inline-flex gap-1" aria-hidden><i className="size-1.5 animate-bounce rounded-full bg-muted" /><i className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" /><i className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" /></span>Genie is working…</p>}
+            {m.error && <Notice tone="error" title={m.error.code === "LLM_UNAVAILABLE" ? "Genie is unavailable" : "That didn't go through"}>{FRIENDLY[m.error.code] ?? m.error.message}</Notice>}
+            {m.offer && <OfferCard offer={m.offer} active={m.id === lastId && !busy} busy={busy} onAnswer={(yes) => void send({ message: yes ? "yes" : "no" })} />}
+            {m.candidates && !m.offer && <CandidatesCard results={m.candidates} />}
+            {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send({ action: a })} />}
+            {m.cart && !m.preview && <CartCard cart={m.cart} />}
+            {m.order && <OrderCard order={m.order} />}
+            <ToolTimeline tools={m.tools} defaultOpen={!m.done} />
+          </article>
+        ))}
+        <div ref={endRef} className="h-px scroll-mb-32" aria-hidden />
+      </div>
+
+      <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="sticky bottom-20 z-10 flex items-end gap-2 rounded-2xl border border-line bg-paper p-2 shadow-card lg:bottom-4">
+        <label htmlFor="genie-input" className="sr-only">Message Genie</label>
+        <textarea id="genie-input" rows={1} value={text} maxLength={1500} onChange={(e) => setText(e.target.value)} placeholder="e.g. veg lunch under ₹250, not too spicy"
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
+          className="max-h-32 min-h-11 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none" />
+        {busy ? <Button type="button" variant="secondary" onClick={stop} aria-label="Stop listening to this answer"><Square className="size-4" aria-hidden />Stop</Button>
+          : <Button type="submit" disabled={!text.trim()} aria-label="Send message"><Send className="size-4" aria-hidden /><span className="hidden sm:inline">Send</span></Button>}
+      </form>
+      {busy && <p className="mt-1 text-center text-xs text-muted">Stopping only stops the display. Genie finishes the step it is on, so check the cart before asking again.</p>}
+    </div>
+  );
+}

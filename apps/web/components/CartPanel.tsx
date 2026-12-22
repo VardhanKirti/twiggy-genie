@@ -1,0 +1,94 @@
+"use client";
+import { AlertTriangle, Bike, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useCartUi } from "@/app/providers";
+import { ApiError } from "@/lib/api";
+import { useCart, useCartMutation, useMe } from "@/lib/hooks";
+import { inr } from "@/lib/format";
+import { DietMark, Empty, Modal, Notice, Skeleton, Button } from "./ui";
+
+export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
+  const cart = useCart(); const mut = useCartMutation();
+  const c = cart.data;
+  if (cart.isLoading) return <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-16" /><Skeleton className="h-16" /></div>;
+  if (cart.isError) return <div className="p-5"><Notice tone="error" title="Couldn't load your cart">{(cart.error as Error).message}</Notice></div>;
+  if (!c || c.items.length === 0)
+    return <div className="p-5"><Empty icon={<ShoppingBag />} title="Your cart is empty">Add dishes from a restaurant. Only dishes that fit your diet and allergens can be added.</Empty></div>;
+  const act = (tool: string, args: Record<string, unknown>) => mut.mutate({ tool, args });
+  const err = mut.error instanceof ApiError ? mut.error : null;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">From</p>
+          <Link href={`/r/${c.restaurant?.restaurant_id}`} onClick={onNavigate} className="inline-flex min-h-11 items-center font-display text-lg font-bold hover:underline">{c.restaurant?.name}</Link>
+        </div>
+        {err && <Notice tone="error" title="That change was blocked">{err.message}</Notice>}
+        <ul className="divide-y divide-line">
+          {c.items.map((i) => (
+            <li key={i.dish_id} className="flex items-start gap-3 py-3">
+              <div className="mt-1"><DietMark type={i.veg_type as "veg" | "egg" | "nonveg"} /></div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{i.name}</p>
+                <p className="text-sm text-muted">{inr(i.unit_price_inr)} each</p>
+                <div className="mt-2 inline-flex items-center rounded-xl border border-line bg-paper">
+                  <button type="button" aria-label={`Decrease ${i.name}`} className="grid size-11 place-items-center rounded-l-xl hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
+                    onClick={() => act(i.quantity <= 1 ? "remove_from_cart" : "update_cart_item", i.quantity <= 1 ? { dish_id: i.dish_id } : { dish_id: i.dish_id, quantity: i.quantity - 1 })}>
+                    {i.quantity <= 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}</button>
+                  <span className="min-w-8 text-center text-sm font-bold" aria-live="polite">{i.quantity}</span>
+                  <button type="button" aria-label={`Increase ${i.name}`} className="grid size-11 place-items-center rounded-r-xl hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
+                    onClick={() => act("update_cart_item", { dish_id: i.dish_id, quantity: i.quantity + 1 })}><Plus className="size-4" aria-hidden /></button>
+                </div>
+              </div>
+              <p className="font-bold tabular-nums">{inr(i.line_total_inr)}</p>
+            </li>
+          ))}
+        </ul>
+        {c.issues.length > 0 && (
+          <Notice tone="warn" title="Needs attention before you can order">
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">{c.issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
+          </Notice>
+        )}
+      </div>
+      <div className="space-y-3 border-t border-line bg-cream p-5">
+        <div className="flex items-center justify-between text-lg font-bold"><span>Total</span><span className="tabular-nums">{inr(c.total_inr)}</span></div>
+        {c.eta && <p className="flex items-center gap-1.5 text-sm text-muted"><Bike className="size-4" aria-hidden />About {c.eta.minutes} min <span className="rounded bg-saffron-soft px-1.5 py-0.5 text-[11px] font-semibold text-ink">simulated</span></p>}
+        {c.requires_acknowledgement.length > 0 && <p className="flex items-start gap-1.5 text-sm text-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-saffron" aria-hidden />This order needs an extra confirmation at checkout.</p>}
+        <Link href="/checkout" onClick={onNavigate} aria-disabled={c.issues.length > 0} className={c.issues.length > 0 ? "pointer-events-none block opacity-50" : "block"}>
+          <Button className="w-full" disabled={c.issues.length > 0}>Review order</Button>
+        </Link>
+        <button type="button" className="min-h-11 w-full text-center text-sm font-medium text-muted underline-offset-2 hover:underline" onClick={() => act("clear_cart", {})}>Clear cart</button>
+      </div>
+    </div>
+  );
+}
+
+export function CartDrawer() {
+  const { open, setOpen } = useCartUi();
+  return (
+    <Modal open={open} onClose={() => setOpen(false)} title="Your cart" side>
+      <div className="flex h-dvh flex-col">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+          <h2 className="text-xl font-bold">Your cart</h2>
+          <button type="button" aria-label="Close cart" className="grid size-11 place-items-center rounded-xl hover:bg-sage/70" onClick={() => setOpen(false)}><X className="size-5" aria-hidden /></button>
+        </div>
+        <div className="min-h-0 flex-1"><CartPanel onNavigate={() => setOpen(false)} /></div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Sticky bottom bar on small screens: always one tap from the cart. */
+export function MobileCartBar() {
+  const me = useMe(); const cart = useCart(!!me.data); const { setOpen } = useCartUi(); const path = usePathname();
+  const c = cart.data; const n = c?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  if (!c || n === 0 || path.startsWith("/checkout") || path.startsWith("/login") || path.startsWith("/signup")) return null;
+  return (
+    <div className="fixed inset-x-3 bottom-3 z-30 lg:hidden">
+      <button type="button" onClick={() => setOpen(true)} className="flex min-h-14 w-full items-center justify-between rounded-2xl bg-leaf px-5 text-white shadow-2xl">
+        <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(c.total_inr)} ›</span>
+      </button>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import {
   addUserNumbers, approvalFor, claimCheck, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, type Facts,
 } from "./guards.js";
 import { auditTurn } from "./auditor.js";
+import { withSpan } from "../lib/telemetry.js";
 import { isProviderLimit } from "./llm.js";
 import { costUsd, toolResultMessage, type LlmClient, type Role, type ToolDef } from "./llm.js";
 import { McpSession, type McpResult } from "./mcp-client.js";
@@ -85,7 +86,11 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
-export async function runTurn(deps: GenieDeps, userId: string, input: TurnInput, emit: (e: GenieEvent) => void): Promise<void> {
+export function runTurn(deps: GenieDeps, userId: string, input: TurnInput, emit: (e: GenieEvent) => void): Promise<void> {
+  return withSpan("genie.turn", {}, (span) => runTurnInner(deps, userId, input, (e) => { if (e.type === "route") span.setAttribute("genie.route", String((e as { route?: unknown }).route ?? "")); emit(e); }));
+}
+
+async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, emit: (e: GenieEvent) => void): Promise<void> {
   const { ctx } = deps;
   const t0 = Date.now();
   let firstTokenMs: number | null = null;

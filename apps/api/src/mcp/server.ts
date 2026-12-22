@@ -4,13 +4,23 @@ import { auditEvents } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { OPS, type Op } from "../ops.js";
+import { withSpan } from "../lib/telemetry.js";
 
 const TOOL_TIMEOUT_MS = 20_000;
 
 export interface Caller { userId: string; correlationId: string; channel: "mcp" | "web" | "agent" }
 
 /** Run one operation with timeout + audit; never leaks internals. Shared by MCP and REST. */
-export async function execute(ctx: Ctx, op: Op, caller: Caller, args: unknown): Promise<{ ok: true; data: unknown } | { ok: false; error: { code: string; message: string; details: Record<string, unknown> }; status: number }> {
+export function execute(ctx: Ctx, op: Op, caller: Caller, args: unknown): ReturnType<typeof executeInner> {
+  return withSpan(`tool ${op.name}`, { "tool.name": op.name, "tool.kind": op.kind, "tool.channel": caller.channel, "correlation.id": caller.correlationId }, async (span) => {
+    const r = await executeInner(ctx, op, caller, args);
+    span.setAttribute("tool.outcome", r.ok ? "ok" : "error");
+    if (!r.ok) { span.setAttribute("tool.error_code", r.error.code); span.setStatus({ code: 2, message: r.error.code }); }
+    return r;
+  });
+}
+
+async function executeInner(ctx: Ctx, op: Op, caller: Caller, args: unknown): Promise<{ ok: true; data: unknown } | { ok: false; error: { code: string; message: string; details: Record<string, unknown> }; status: number }> {
   const t0 = Date.now();
   let outcome: "ok" | "error" = "ok", code: string | null = null;
   try {

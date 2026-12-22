@@ -36,5 +36,84 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3001/mcp --transport 
 
 Verified clients so far: official `@modelcontextprotocol/sdk` client and MCP Inspector CLI. Claude Desktop / Cursor: not yet verified.
 
+## More ways to run and inspect
+- **API docs:** `GET /openapi.json` (OpenAPI 3.1; tool schemas are generated from the same registry MCP uses).
+- **Docker (unverified):** `docker compose up --build` starts Postgres, API and web. The files are written but have never been built here because Docker is not installed on the dev machine.
+- **Tracing:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to export spans for each tool call and Genie turn. Spans never contain arguments, tokens or addresses. Off by default.
+- **Coverage:** `pnpm --filter @twiggy/api exec vitest run --coverage` (policy core 100%; API service layer 84% branches, see REQUIREMENTS.md).
+- **Walkthrough:** [WALKTHROUGH.md](WALKTHROUGH.md). **License:** MIT for the code; the dataset is excluded ([LICENSE](LICENSE)).
+
+## Architecture at a glance
+Detail and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md); the security model is in [SECURITY.md](SECURITY.md).
+
+**System boundaries.** Every path to a consequential action goes through the same operations layer and the same policy engine.
+```mermaid
+flowchart LR
+  subgraph Client
+    UI["Next.js web app<br/>(httpOnly session cookie)"]
+    EXT["External MCP client<br/>(bearer token)"]
+  end
+  subgraph API["Fastify API (modular monolith)"]
+    REST["REST + SSE routes"]
+    MCP["/mcp (Streamable HTTP)"]
+    GENIE["Genie agent"]
+    OPS["ops.ts: 14 operations<br/>(single source of truth)"]
+    POL["Policy engine (packages/core)<br/>diet, allergens, budget, ETA"]
+    SIM["Order simulator<br/>(DB-backed state machine)"]
+  end
+  DB[("PostgreSQL<br/>(PGlite in dev)")]
+  LLM["LLM providers<br/>Groq / Gemini / Claude"]
+  UI --> REST
+  EXT --> MCP
+  REST --> OPS
+  MCP --> OPS
+  GENIE -->|"calls /mcp as a real client<br/>with a short-lived token"| MCP
+  UI -->|chat| GENIE
+  GENIE --> LLM
+  OPS --> POL
+  OPS --> DB
+  SIM --> DB
+```
+
+**Ordering flow and confirmation enforcement.** The confirmation id is checked in code, not in a prompt. `place_order` re-validates everything.
+```mermaid
+sequenceDiagram
+  participant U as User / client
+  participant A as API (ops + policy)
+  participant D as Database
+  U->>A: add_to_cart(dish, qty)
+  A->>A: policy: diet, allergens, availability, budget, qty
+  A->>D: write cart (version++)
+  U->>A: preview_order()
+  A->>A: re-run all policies on the whole cart
+  A->>D: store HASH of confirmation id bound to user, cart version, items, total, address, profile, expiry
+  A-->>U: summary + Order Safety Receipt + confirmation id
+  Note over U: A human must approve (Genie: button or a bare "yes")
+  U->>A: place_order(confirmation id [+ acknowledgements >₹2,000 / over default budget])
+  A->>D: one transaction: verify id (user, cart version, expiry, unused), re-validate prices and policies, create order, consume id
+  A-->>U: order PLACED (simulated) | machine-readable error: expired, stale, replayed, wrong user, ...
+```
+
+**Genie agent orchestration.** Language models only understand and route; deterministic code decides.
+```mermaid
+flowchart TD
+  M["User message"] --> G1{"Pending order preview and a bare yes/no?<br/>(deterministic, no LLM)"}
+  G1 -->|yes| P["place_order / decline"]
+  G1 -->|no| G2{"Pending substitute offer and a bare yes/no?<br/>(deterministic, no LLM)"}
+  G2 -->|yes| CART
+  G2 -->|no| G3{"Ambiguous reference with nothing to refer to?"}
+  G3 -->|yes| Q["Ask ONE clarifying question"]
+  G3 -->|no| R["Router (Groq): route + constraints"]
+  R -->|support| SUP["Order support (Groq): track / list / cancel"]
+  R -->|modify_cart| CART
+  R -->|order / browse| DISC["Discovery (Gemini): search + shortlist"]
+  DISC --> SUB{"Shortlist is a substitute<br/>for a named dish?"}
+  SUB -->|yes| OFF["Offer it; add NOTHING; wait for yes/no"]
+  SUB -->|no| CART["Cart agent (Claude): add, then preview_order"]
+  CART --> GUARD["Guards: IDs and prices must come from tool results;<br/>no success claims without a successful tool call"]
+  GUARD --> OUT["Structured cards from backend data<br/>(candidates, offer, cart, preview, order)"]
+```
+The cart agent can never place an order, and every tool call it makes is authorized and policy-checked server-side like any external MCP client's.
+
 ## Key policies (documented assumptions)
 No fees (total = Σ price × qty) · money in integer paise · ETA = max(prep) + 2 min per extra item + haversine × 1.3 / 25 km/h (simulated) · cancel allowed only in PLACED/ACCEPTED · `is_open` authoritative · restaurant free-text is never exposed to LLMs or tool output. Full list: `REQUIREMENTS.md` §C, dataset findings: `DATASET_ANALYSIS.md`.

@@ -5,8 +5,10 @@ import { systemCtx } from "./lib/ctx.js";
 import { buildApp } from "./http/app.js";
 import { advanceDueOrders } from "./services/orders.js";
 import { AiSdkLlm, llmConfigFromEnv } from "./agent/llm.js";
+import { initTelemetry } from "./lib/telemetry.js";
 
 const env = loadEnv();
+const otel = await initTelemetry(); // no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set
 const h = await createDb({ url: env.DATABASE_URL, dataDir: env.DATABASE_URL ? undefined : env.PGLITE_DIR });
 const rep = await seed(h.db); // idempotent; guarantees the catalogue exists
 const ctx = systemCtx(h.db, { simSpeed: env.SIM_SPEED, confirmationTtlSeconds: env.CONFIRMATION_TTL_SECONDS });
@@ -22,6 +24,7 @@ const worker = setInterval(async () => {
 }, 1000);
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });
-app.log.info({ seeded: rep, simSpeed: env.SIM_SPEED }, "twiggy api ready");
+app.log.info({ seeded: rep, simSpeed: env.SIM_SPEED, tracing: otel.enabled }, "twiggy api ready");
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void otel.shutdown().catch(() => undefined).finally(() => process.exit(0)); });
 const stop = async () => { clearInterval(worker); await app.close(); await h.close(); process.exit(0); };
 process.on("SIGINT", stop); process.on("SIGTERM", stop);

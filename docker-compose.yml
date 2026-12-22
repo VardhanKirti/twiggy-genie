@@ -1,0 +1,50 @@
+# Local stack: PostgreSQL + API + web.   docker compose up --build
+# Copy .env.example to .env first if you want the Genie chat (LLM keys); everything else works without keys.
+# NODE_ENV=development here because production mode marks the session cookie Secure, which needs HTTPS.
+# For a real deployment put both services behind HTTPS and set NODE_ENV=production.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: twiggy-local-only
+      POSTGRES_DB: twiggy
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://twiggy:twiggy-local-only@db:5432/twiggy
+      PORT: "3001"
+      PUBLIC_BASE_URL: http://localhost:3001
+      WEB_ORIGIN: http://localhost:3000
+      SIM_SPEED: "30"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_ORIGIN: http://api:3001
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+volumes:
+  pgdata:

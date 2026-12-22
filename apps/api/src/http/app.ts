@@ -23,9 +23,12 @@ import { loadEvalArtifact } from "./evals-route.js";
 import { cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
 import { openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
+import { buildOpenApi, toOpenApiPath } from "./openapi.js";
 
 export interface AppOptions { ctx: Ctx; webOrigin: string; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider }
 const COOKIE = "tg_session";
+
+declare module "fastify" { interface FastifyInstance { routeTable: string[] } }
 
 export async function buildApp(o: AppOptions) {
   const { ctx } = o;
@@ -35,6 +38,10 @@ export async function buildApp(o: AppOptions) {
     genReqId: (req) => (typeof req.headers["x-correlation-id"] === "string" && /^[\w-]{6,64}$/.test(req.headers["x-correlation-id"]) ? req.headers["x-correlation-id"] : randomUUID()),
     logger: o.logger === false ? false : { level: "info", redact: ["req.headers.authorization", "req.headers.cookie", "res.headers['set-cookie']"] },
   });
+  // Route table for the OpenAPI drift test (documented vs registered).
+  const routeTable: string[] = [];
+  app.addHook("onRoute", (r) => { for (const m of ([] as string[]).concat(r.method as string | string[])) if (m !== "HEAD" && m !== "OPTIONS") routeTable.push(`${m} ${toOpenApiPath(r.url)}`); });
+  app.decorate("routeTable", routeTable);
   await app.register(cors, { origin: [o.webOrigin], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
   await app.register(cookie);
   await app.register(rateLimit, { global: true, max: 1200, timeWindow: "1 minute" });
@@ -78,6 +85,8 @@ export async function buildApp(o: AppOptions) {
 
   // ---- health ----
   app.get("/health", async () => ({ status: "ok" }));
+  const openApiDoc = buildOpenApi({ publicBaseUrl: o.publicBaseUrl });
+  app.get("/openapi.json", async () => openApiDoc);
   app.get("/ready", async (_req, reply) => {
     try { await ctx.db.execute(sql`select 1`); const [r] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(restaurants); return { status: r!.n > 0 ? "ready" : "unseeded", restaurants: r!.n }; }
     catch { return reply.status(503).send({ status: "unavailable" }); }

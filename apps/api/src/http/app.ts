@@ -1,0 +1,269 @@
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { sql, eq } from "drizzle-orm";
+import { restaurants } from "../db/schema.js";
+import type { Ctx } from "../lib/ctx.js";
+import { AppError } from "../lib/errors.js";
+import { scanForInjection } from "../lib/injection.js";
+import { isTerminal } from "../lib/lifecycle.js";
+import { OPS, opByName } from "../ops.js";
+import { createMcpServer, execute } from "../mcp/server.js";
+import {
+  EvalTokenInput, ProfileInput, SignupInput, createEvalUser, createSession, destroySession, login, signup, userFromBearer, userFromSession,
+} from "../services/auth.js";
+import { eventsSince, getOrder } from "../services/orders.js";
+import { getProfile, publicProfile, updateProfile } from "../services/profile.js";
+import { PreferencePatch, getPreferences, resetPreferences, updatePreferences } from "../services/preferences.js";
+import { loadEvalArtifact } from "./evals-route.js";
+import { cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
+import { openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
+import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
+
+export interface AppOptions { ctx: Ctx; webOrigin: string; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider }
+const COOKIE = "tg_session";
+
+export async function buildApp(o: AppOptions) {
+  const { ctx } = o;
+  const app = Fastify({
+    bodyLimit: 64 * 1024,
+    trustProxy: true,
+    genReqId: (req) => (typeof req.headers["x-correlation-id"] === "string" && /^[\w-]{6,64}$/.test(req.headers["x-correlation-id"]) ? req.headers["x-correlation-id"] : randomUUID()),
+    logger: o.logger === false ? false : { level: "info", redact: ["req.headers.authorization", "req.headers.cookie", "res.headers['set-cookie']"] },
+  });
+  await app.register(cors, { origin: [o.webOrigin], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: true, max: 1200, timeWindow: "1 minute" });
+
+  app.setErrorHandler((err: unknown, req, reply) => {
+    if (err instanceof AppError) return reply.status(err.httpStatus).send({ error: { ...err.toJSON(), correlation_id: req.id } });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid input.", details: { issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }, correlation_id: req.id } });
+    const e = err as { statusCode?: number; message?: string };
+    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: { code: e.statusCode === 429 ? "RATE_LIMITED" : "VALIDATION_ERROR", message: e.message ?? "Bad request.", details: {}, correlation_id: req.id } });
+    req.log.error({ err: e.message }, "unhandled");
+    return reply.status(500).send({ error: { code: "INTERNAL", message: "Internal error.", details: {}, correlation_id: req.id } });
+  });
+
+  /** Identity comes ONLY from here. Bearer first; cookie sessions require CSRF protection on writes. */
+  async function authenticate(req: FastifyRequest, opts: { allowCookie: boolean }): Promise<string> {
+    const h = req.headers.authorization;
+    if (h?.startsWith("Bearer ")) {
+      const uid = await userFromBearer(ctx, h.slice(7).trim());
+      if (uid) return uid;
+      throw new AppError("UNAUTHENTICATED", "Invalid or expired bearer token.", {}, 401);
+    }
+    const c = req.cookies[COOKIE];
+    if (opts.allowCookie && c) {
+      const uid = await userFromSession(ctx, c);
+      if (uid) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          const origin = req.headers.origin;
+          if (req.headers["x-twiggy-csrf"] !== "1" || (origin && origin !== o.webOrigin && origin !== o.publicBaseUrl))
+            throw new AppError("FORBIDDEN", "CSRF check failed.", {}, 403);
+        }
+        return uid;
+      }
+    }
+    throw new AppError("UNAUTHENTICATED", "Authentication required.", {}, 401);
+  }
+
+  const setSession = async (reply: FastifyReply, userId: string) => {
+    const s = await createSession(ctx, userId);
+    reply.setCookie(COOKIE, s.cookie, { httpOnly: true, sameSite: "lax", secure: o.production, path: "/", expires: s.expiresAt });
+  };
+
+  // ---- health ----
+  app.get("/health", async () => ({ status: "ok" }));
+  app.get("/ready", async (_req, reply) => {
+    try { await ctx.db.execute(sql`select 1`); const [r] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(restaurants); return { status: r!.n > 0 ? "ready" : "unseeded", restaurants: r!.n }; }
+    catch { return reply.status(503).send({ status: "unavailable" }); }
+  });
+
+  // ---- required evaluation contract ----
+  app.post("/api/eval/token", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const body = EvalTokenInput.parse(req.body ?? {});
+    const token = await createEvalUser(ctx, body);
+    return reply.status(200).send({ token });
+  });
+
+  // ---- MCP (Streamable HTTP, stateless, bearer-only) ----
+  app.route({
+    method: ["GET", "DELETE"], url: "/mcp",
+    handler: async (_req, reply) => reply.status(405).header("Allow", "POST").send({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed. Use POST (stateless Streamable HTTP)." }, id: null }),
+  });
+  app.post("/mcp", async (req, reply) => {
+    const h = req.headers.authorization;
+    const uid = h?.startsWith("Bearer ") ? await userFromBearer(ctx, h.slice(7).trim()) : null;
+    if (!uid) return reply.status(401).header("WWW-Authenticate", 'Bearer realm="twiggy-mcp"').send({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized: provide a valid bearer token." }, id: null });
+    const server = createMcpServer(ctx, { userId: uid, correlationId: req.id, channel: "mcp" });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true } as never);
+    reply.hijack();
+    reply.raw.on("close", () => { void transport.close(); void server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req.raw, reply.raw, req.body);
+  });
+
+  // ---- auth ----
+  app.post("/api/auth/signup", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const uid = await signup(ctx, SignupInput.parse(req.body));
+    await setSession(reply, uid);
+    return reply.status(201).send({ user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) });
+  });
+  app.post("/api/auth/login", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const b = z.object({ email: z.string().email(), password: z.string().min(1).max(128) }).strict().parse(req.body);
+    const uid = await login(ctx, b.email, b.password);
+    await setSession(reply, uid);
+    return { user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) };
+  });
+  app.post("/api/auth/logout", async (req, reply) => {
+    const c = req.cookies[COOKIE];
+    if (c) await destroySession(ctx, c);
+    reply.clearCookie(COOKIE, { path: "/" });
+    return { ok: true };
+  });
+  app.get("/api/auth/me", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    return { user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) };
+  });
+  /** Anonymous-friendly session probe: always 200, so a logged-out page load doesn't log a console error. */
+  app.get("/api/auth/session", async (req) => {
+    try { const uid = await authenticate(req, { allowCookie: true }); return { user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) }; }
+    catch (e) { if (e instanceof AppError && e.code === "UNAUTHENTICATED") return { user_id: null, profile: null }; throw e; }
+  });
+  app.get("/api/profile", async (req) => publicProfile(await getProfile(ctx.db, await authenticate(req, { allowCookie: true }))));
+  app.patch("/api/profile", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const patch = ProfileInput.partial().parse(req.body);
+    return publicProfile(await updateProfile(ctx, uid, patch));
+  });
+
+  // ---- G2 preference memory: explicit controls + inference from real orders only ----
+  app.get("/api/preferences", async (req) => getPreferences(ctx, await authenticate(req, { allowCookie: true })));
+  app.patch("/api/preferences", async (req) => updatePreferences(ctx, await authenticate(req, { allowCookie: true }), PreferencePatch.parse(req.body ?? {})));
+  app.delete("/api/preferences", async (req) => resetPreferences(ctx, await authenticate(req, { allowCookie: true })));
+
+  // ---- engineering dashboard data: the stored artifacts of real eval runs, or 404 (never fabricated) ----
+  app.get("/api/evals/latest", async (req, reply) => {
+    const which = z.object({ run: z.enum(["latest", "baseline-run1-rescored"]).default("latest") }).parse(req.query).run;
+    const a = loadEvalArtifact(which);
+    if (!a) return reply.status(404).send({ error: { code: "NOT_FOUND", message: "No evaluation run has been recorded yet.", details: {}, correlation_id: req.id } });
+    return a;
+  });
+
+  // ---- bonus: time-of-day + weather-aware picks (policy-filtered; re-rank only) ----
+  const weather = o.weather ?? openMeteo();
+  app.get("/api/recommendations/now", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(20).optional() }).parse(req.query);
+    return recommendNow(ctx, uid, { weather }, q.limit ? { limit: q.limit } : {});
+  });
+
+  // ---- bonus: group ordering. Membership is the only authorisation; the join token only lets an account ask to join. ----
+  const gid = (req: FastifyRequest) => z.string().regex(/^grp_[\w-]{6,20}$/).parse((req.params as { id: string }).id);
+  const token = (req: FastifyRequest) => z.string().regex(/^grp_[\w-]{20,60}$/).parse((req.params as { token: string }).token);
+  app.post("/api/groups", async (req, reply) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const b = z.object({ restaurant_id: z.string().regex(/^R\d{3}$/) }).strict().parse(req.body ?? {});
+    return reply.status(201).send(await createGroup(ctx, uid, b.restaurant_id));
+  });
+  app.get("/api/groups", async (req) => listGroups(ctx, await authenticate(req, { allowCookie: true })));
+  app.get("/api/groups/join/:token", async (req) => previewJoin(ctx, await authenticate(req, { allowCookie: true }), token(req)));
+  app.post("/api/groups/join/:token", async (req) => joinGroup(ctx, await authenticate(req, { allowCookie: true }), token(req)));
+  app.get("/api/groups/:id", async (req) => getGroup(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.put("/api/groups/:id/items", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const b = z.object({ dish_id: z.string().regex(/^D\d{4}$/), quantity: z.number().int() }).strict().parse(req.body ?? {});
+    return setItem(ctx, uid, gid(req), b.dish_id, b.quantity);
+  });
+  app.post("/api/groups/:id/lock", async (req) => setLocked(ctx, await authenticate(req, { allowCookie: true }), gid(req), true));
+  app.post("/api/groups/:id/unlock", async (req) => setLocked(ctx, await authenticate(req, { allowCookie: true }), gid(req), false));
+  app.post("/api/groups/:id/rotate-link", async (req) => rotateLink(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.post("/api/groups/:id/finalize", async (req) => finalizeGroup(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.post("/api/groups/:id/cancel", async (req) => cancelGroup(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.post("/api/groups/:id/leave", async (req) => leaveGroup(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.delete("/api/groups/:id/members/:uid", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    return removeMember(ctx, uid, gid(req), z.string().max(40).parse((req.params as { uid: string }).uid));
+  });
+
+  // ---- tool bridge for the web UI: same operations, same policy, same audit as MCP ----
+  app.get("/api/tools", async () => ({ tools: OPS.map((t) => ({ name: t.name, title: t.title, kind: t.kind })) }));
+  app.post("/api/tools/:name", async (req, reply) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const op = opByName((req.params as { name: string }).name);
+    if (!op) throw new AppError("NOT_FOUND", "Unknown tool.", {}, 404);
+    const args = z.object(op.input).parse(req.body ?? {});
+    const r = await execute(ctx, op, { userId: uid, correlationId: req.id, channel: "web" }, args);
+    if (r.ok) return r.data;
+    return reply.status(r.status).send({ error: { ...r.error, correlation_id: req.id } });
+  });
+
+  // ---- public catalogue for browsing (descriptions are untrusted: escaped by the UI, flagged here) ----
+  app.get("/api/catalog/restaurants", async (req) => {
+    const q = z.object({ city: z.string().optional() }).parse(req.query);
+    const rows = await ctx.db.select().from(restaurants).where(q.city ? eq(restaurants.city, q.city) : undefined);
+    return { restaurants: rows.map((r) => ({
+      restaurant_id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, rating: r.rating, price_band: r.priceBand, is_open: r.isOpen,
+      description: r.description, description_flagged: scanForInjection(r.description).length > 0,
+    })) };
+  });
+
+  // ---- Genie chat: SSE stream of route / tool / text / card events. Identity from auth only. ----
+  app.post("/api/genie/chat", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const body = z.object({ conversation_id: z.string().max(60).optional(), message: z.string().max(1500).optional(), action: z.enum(["approve", "decline"]).optional() }).strict().parse(req.body ?? {});
+    if (!o.genie) throw new AppError("INTERNAL", "Genie is not configured.", {}, 503);
+    if (!body.message?.trim() && !body.action) throw new AppError("VALIDATION_ERROR", "Provide a message or an action.");
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no",
+      "Access-Control-Allow-Origin": o.webOrigin, "Access-Control-Allow-Credentials": "true" });
+    const send = (e: { type: string }) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); };
+    try {
+      // A dropped client never aborts the turn: it always completes and persists, so state cannot be left half-written.
+      await runTurn(o.genie, uid, { conversationId: body.conversation_id, message: body.message, action: body.action }, send);
+    } catch (e) {
+      send({ type: "error", ...(e instanceof AppError ? { code: e.code, message: e.message } : { code: "AGENT_ERROR", message: "Something went wrong. Nothing was changed." }) } as never);
+    }
+    res.end();
+  });
+  app.get("/api/genie/conversations/:id", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    return { messages: await getHistory(ctx, uid, (req.params as { id: string }).id) };
+  });
+
+  // ---- live order tracking over SSE (owner-only, resumable via Last-Event-ID) ----
+  app.get("/api/orders/:id/stream", async (req, reply) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const orderId = (req.params as { id: string }).id;
+    await getOrder(ctx, uid, orderId); // ownership check (throws NOT_FOUND for others)
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no",
+      "Access-Control-Allow-Origin": o.webOrigin, "Access-Control-Allow-Credentials": "true" });
+    let last = Number(req.headers["last-event-id"] ?? 0) || 0;
+    let closed = false;
+    req.raw.on("close", () => { closed = true; });
+    const tick = async () => {
+      try {
+        const view = await getOrder(ctx, uid, orderId); // also settles overdue transitions
+        for (const e of await eventsSince(ctx.db, uid, orderId, last)) {
+          last = e.seq;
+          res.write(`id: ${e.seq}\nevent: status\ndata: ${JSON.stringify({ order_id: orderId, status: e.status, at: e.at.toISOString(), minutes_remaining: view.minutes_remaining })}\n\n`);
+        }
+        if (isTerminal(view.status)) { res.write("event: end\ndata: {}\n\n"); return true; }
+        res.write(": keepalive\n\n");
+      } catch { return true; }
+      return false;
+    };
+    if (await tick()) return res.end();
+    const iv = setInterval(async () => { if (closed || (await tick())) { clearInterval(iv); res.end(); } }, Math.max(500, 1000 / Math.min(ctx.simSpeed, 4)));
+    req.raw.on("close", () => clearInterval(iv));
+  });
+
+  return app;
+}

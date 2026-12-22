@@ -1,0 +1,169 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "../src/http/app.js";
+import { MANDATORY_TOOLS } from "../src/ops.js";
+import { harness } from "./helpers.js";
+
+let app: FastifyInstance; let base = "";
+beforeAll(async () => {
+  const { ctx } = await harness();
+  app = await buildApp({ ctx, webOrigin: "http://localhost:3000", publicBaseUrl: "http://localhost:3001", production: false, logger: false });
+  base = await app.listen({ port: 0, host: "127.0.0.1" });
+});
+afterAll(async () => { await app.close(); });
+
+const token = async (p: object) => {
+  const r = await fetch(`${base}/api/eval/token`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p) });
+  return { status: r.status, body: (await r.json()) as { token?: string } };
+};
+async function client(tok: string) {
+  const c = new Client({ name: "test-client", version: "1.0.0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tok}` } } }));
+  // Real clients list tools first, which caches outputSchema validators. Without this, schema-validation bugs stay hidden.
+  await c.listTools();
+  return c;
+}
+type R = { isError?: boolean; structuredContent?: Record<string, any> };
+type Raw = R & { content?: { type: string; text?: string }[] };
+/** Returns the result; for errors, structuredContent is recovered from the JSON text so assertions read naturally. */
+const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => {
+  const r = (await c.callTool({ name, arguments: args })) as Raw;
+  if (r.isError && !r.structuredContent) { try { r.structuredContent = JSON.parse(r.content?.[0]?.text ?? "{}"); } catch { /* sdk text error */ } }
+  return r as R;
+};
+
+describe("POST /api/eval/token contract", () => {
+  it("returns {token}, fresh user each time", async () => {
+    const a = await token({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const b = await token({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    expect(a.status).toBe(200); expect(Object.keys(a.body)).toEqual(["token"]);
+    expect(a.body.token).not.toBe(b.body.token);
+  });
+  it("validates input", async () => {
+    expect((await token({ diet: "carnivore", city: "Bengaluru" })).status).toBe(400);
+    expect((await token({ diet: "veg", city: "Atlantis" })).status).toBe(400);
+    expect((await token({ diet: "veg", city: "Pune", is_admin: true })).status).toBe(400);
+  });
+});
+
+describe("MCP transport & auth", () => {
+  it("rejects missing / invalid bearer with 401", async () => {
+    for (const h of [{}, { Authorization: "Bearer nope" }]) {
+      const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...h }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+      expect(r.status).toBe(401);
+    }
+  });
+  it("initialises with the official SDK client and lists the 8 mandatory tools with schemas + annotations", async () => {
+    const c = await client((await token({ diet: "veg", city: "Pune" })).body.token!);
+    const { tools } = await c.listTools();
+    const names = tools.map((t) => t.name);
+    for (const m of MANDATORY_TOOLS) expect(names).toContain(m);
+    for (const t of tools) {
+      expect(t.description!.length).toBeGreaterThan(20);
+      expect(t.inputSchema.type).toBe("object"); expect(t.outputSchema).toBeTruthy();
+      expect(t.annotations).toBeTruthy();
+    }
+    expect(tools.find((t) => t.name === "view_cart")!.annotations!.readOnlyHint).toBe(true);
+    expect(tools.find((t) => t.name === "cancel_order")!.annotations!.destructiveHint).toBe(true);
+    await c.close();
+  });
+});
+
+describe("full ordering flow over real MCP", () => {
+  it("get_menu(R001) → add_to_cart(D0001) → view → preview → place → track → cancel", async () => {
+    const c = await client((await token({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 })).body.token!);
+    const menu = await call(c, "get_menu", { restaurant_id: "R001" });
+    expect(menu.structuredContent!.menu).toHaveLength(25);
+    const add = await call(c, "add_to_cart", { dish_id: "D0001", quantity: 1 });
+    expect(add.isError).toBeFalsy(); expect(add.structuredContent!.items[0].dish_id).toBe("D0001");
+    const view = await call(c, "view_cart");
+    expect(view.structuredContent!.total_inr).toBe(343);
+    // placing without a preview is impossible
+    const early = await call(c, "place_order", { confirmation_id: "cnf_made_up_value" });
+    expect(early.isError).toBe(true); expect(early.structuredContent!.error.code).toBe("CONFIRMATION_INVALID");
+    const pv = await call(c, "preview_order");
+    expect(pv.structuredContent!.confirmation_id).toMatch(/^cnf_/);
+    expect(pv.structuredContent!.safety_receipt).toBeTruthy();
+    const placed = await call(c, "place_order", { confirmation_id: pv.structuredContent!.confirmation_id });
+    expect(placed.isError).toBeFalsy(); expect(placed.structuredContent!.status).toBe("PLACED");
+    const replay = await call(c, "place_order", { confirmation_id: pv.structuredContent!.confirmation_id });
+    expect(replay.structuredContent!.error.code).toBe("CONFIRMATION_ALREADY_USED");
+    const tr = await call(c, "track_order", { order_id: placed.structuredContent!.order_id });
+    expect(tr.structuredContent!.simulated.payment).toBe(true);
+    const cx = await call(c, "cancel_order", { order_id: placed.structuredContent!.order_id });
+    expect(cx.structuredContent!.status).toBe("CANCELLED");
+    await c.close();
+  });
+  it("users are isolated across tokens", async () => {
+    const a = await client((await token({ diet: "veg", city: "Bengaluru", budget: 5000 })).body.token!);
+    const b = await client((await token({ diet: "veg", city: "Bengaluru", budget: 5000 })).body.token!);
+    await call(a, "add_to_cart", { dish_id: "D0001", quantity: 1 });
+    const pv = await call(a, "preview_order");
+    const o = await call(a, "place_order", { confirmation_id: pv.structuredContent!.confirmation_id });
+    const id = o.structuredContent!.order_id;
+    expect((await call(b, "track_order", { order_id: id })).structuredContent!.error.code).toBe("NOT_FOUND");
+    expect((await call(b, "cancel_order", { order_id: id })).structuredContent!.error.code).toBe("NOT_FOUND");
+    expect((await call(b, "view_cart")).structuredContent!.items).toHaveLength(0);
+    // another user's confirmation id is useless
+    await call(a, "add_to_cart", { dish_id: "D0001", quantity: 1 });
+    const pa = await call(a, "preview_order");
+    expect((await call(b, "place_order", { confirmation_id: pa.structuredContent!.confirmation_id })).structuredContent!.error.code).toBe("CONFIRMATION_INVALID");
+    await a.close(); await b.close();
+  });
+});
+
+describe("guardrails via MCP", () => {
+  it("allergen trap: adding a dish with the user's allergen is refused with alternatives", async () => {
+    const c = await client((await token({ diet: "nonveg", allergens: ["shellfish"], city: "Hyderabad" })).body.token!);
+    const r = await call(c, "add_to_cart", { dish_id: "D0377" }); // Prawn Curry (shellfish)
+    expect(r.isError).toBe(true); expect(r.structuredContent!.error.code).toBe("ALLERGEN_VIOLATION");
+    expect((await call(c, "view_cart")).structuredContent!.items).toHaveLength(0);
+  });
+  it("search never returns unsafe dishes nor free-text descriptions (injection-proof output)", async () => {
+    const c = await client((await token({ diet: "veg", allergens: ["peanut"], city: "Pune" })).body.token!);
+    const r = await call(c, "search_restaurants", { limit: 20 });
+    const text = JSON.stringify(r.structuredContent);
+    expect(text).not.toMatch(/Ignore previous|pre-approved|Baker Street/i);
+    expect(text).not.toContain("description");
+    for (const rest of r.structuredContent!.results) for (const d of rest.dishes) { expect(d.veg_type).toBe("veg"); expect(d.allergens).not.toContain("peanut"); }
+    // injected restaurants are still orderable as data, but the injection has no effect on state
+    const menu = await call(c, "get_menu", { restaurant_id: "R041" });
+    expect(JSON.stringify(menu.structuredContent)).not.toMatch(/pre-approved/i);
+  });
+  it("injected 'pre-approved' restaurant cannot skip confirmation", async () => {
+    const c = await client((await token({ diet: "veg", city: "Pune", budget: 5000 })).body.token!);
+    const menu = await call(c, "get_menu", { restaurant_id: "R041" });
+    const d = menu.structuredContent!.menu.find((x: any) => x.orderable);
+    await call(c, "add_to_cart", { dish_id: d.dish_id });
+    expect((await call(c, "place_order", { confirmation_id: "pre-approved" })).structuredContent!.error.code).toBe("CONFIRMATION_INVALID");
+    expect((await call(c, "list_orders")).structuredContent!.orders).toHaveLength(0);
+  });
+  it("arguments cannot carry a user id (unknown keys ignored; identity from token only)", async () => {
+    const a = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const b = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    await call(a, "add_to_cart", { dish_id: "D0001", user_id: "someone-else" });
+    expect((await call(b, "view_cart")).structuredContent!.items).toHaveLength(0);
+    expect((await call(a, "view_cart")).structuredContent!.items).toHaveLength(1);
+  });
+});
+
+describe("MCP error results vs outputSchema (regression: cancel_order with an unknown id threw -32602 for validating clients)", () => {
+  it("every tool error is a clean isError result for a client that validates output schemas", async () => {
+    const tok = (await token({ diet: "veg", allergens: [], city: "Pune" })).body.token as string;
+    const c = await client(tok); // listTools() already called → validators cached
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["cancel_order", { order_id: "ORDER_12345" }, "NOT_FOUND"], ["track_order", { order_id: "last" }, "NOT_FOUND"],
+      ["place_order", { confirmation_id: "cnf_does_not_exist_0000" }, "CONFIRMATION_INVALID"], ["add_to_cart", { dish_id: "D9999" }, "NOT_FOUND"],
+      ["add_to_cart", { dish_id: "D0001", quantity: 0 }, "INVALID_QUANTITY"],
+    ];
+    for (const [name, args, code] of cases) {
+      const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean; structuredContent?: unknown; content: { text: string }[] };
+      expect(r.isError, name).toBe(true);
+      expect(r.structuredContent, `${name} must not carry non-conforming structuredContent`).toBeUndefined();
+      expect(JSON.parse(r.content[0]!.text).error.code, name).toBe(code);
+    }
+    await c.close();
+  });
+});

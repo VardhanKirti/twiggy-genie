@@ -1,0 +1,6 @@
+import type { Db } from "../db/client.js";
+/** Everything a service needs. `now` is injectable so tests use a fake clock. */
+export interface Ctx { db: Db; now: () => Date; confirmationTtlSeconds: number; simSpeed: number }
+export const systemCtx = (db: Db, o: Partial<Omit<Ctx, "db">> = {}): Ctx => ({
+  db, now: () => new Date(), confirmationTtlSeconds: 300, simSpeed: 1, ...o,
+});

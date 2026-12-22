@@ -1,0 +1,247 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { evaluateDish, MAX_QTY_PER_LINE } from "@twiggy/core";
+import type { Db } from "../db/client.js";
+import { dishes, groupItems, groupMembers, groupOrders, restaurants, users } from "../db/schema.js";
+import type { Ctx } from "../lib/ctx.js";
+import { AppError } from "../lib/errors.js";
+import { newId, randomToken, sha256 } from "../lib/ids.js";
+import { mutateCart } from "./cart.js";
+import type { Tx } from "./checkout.js";
+import { toPolicyDish, toPolicyRestaurant } from "./catalog.js";
+import { constraintsFor, getProfile } from "./profile.js";
+
+/**
+ * Group ordering. Design decisions (documented in ARCHITECTURE.md):
+ *  - SHARED-MEAL RULE: a dish may be added only if it is safe for every member (each member's own diet + allergens).
+ *    The check re-runs at join and at checkout; errors never say WHOSE constraint blocked a dish (privacy).
+ *  - The join link carries a 192-bit token; only its SHA-256 is stored; the host can rotate it. Joining needs an account.
+ *  - Final checkout authority belongs to the host: finalize copies the group into the HOST's cart and the host then uses the
+ *    normal preview → confirmation → place path (same policy engine, ₹2,000 and budget acknowledgements, audit trail).
+ */
+export const MAX_MEMBERS = 10;
+export const GROUP_TTL_HOURS = 3;
+type Group = typeof groupOrders.$inferSelect;
+
+const notFound = () => new AppError("NOT_FOUND", "Group not found.", {}, 404);
+const effectiveStatus = (ctx: Ctx, g: Group) => (["open", "locked"].includes(g.status) && g.expiresAt.getTime() <= ctx.now().getTime() ? "expired" : g.status);
+
+async function groupFor(db: Db | Tx, id: string): Promise<Group> {
+  const [g] = await db.select().from(groupOrders).where(eq(groupOrders.id, id)).limit(1);
+  if (!g) throw notFound();
+  return g;
+}
+async function memberIds(db: Db | Tx, groupId: string): Promise<string[]> {
+  const rows: { u: string }[] = await db.select({ u: groupMembers.userId }).from(groupMembers).where(eq(groupMembers.groupId, groupId));
+  return rows.map((m) => m.u);
+}
+/** Member-only access; non-members get the same 404 as a nonexistent group. */
+async function asMember(ctx: Ctx, userId: string, groupId: string) {
+  const g = await groupFor(ctx.db, groupId);
+  if (!(await memberIds(ctx.db, groupId)).includes(userId)) throw notFound();
+  return g;
+}
+function assertWritable(ctx: Ctx, g: Group, allowLocked = false) {
+  const st = effectiveStatus(ctx, g);
+  if (st === "open" || (allowLocked && st === "locked")) return;
+  throw new AppError("GROUP_CLOSED", st === "expired" ? "This group order expired." : `This group order is ${st}.`, { status: st }, 409);
+}
+
+/** Violations of one dish across every given member's own constraints. Returns the count only: never who or why. */
+async function conflictsFor(db: Db | Tx, dishId: string, memberUserIds: string[], ctx: Ctx) {
+  const [d] = await db.select().from(dishes).where(eq(dishes.id, dishId)).limit(1);
+  if (!d) throw new AppError("NOT_FOUND", `Dish ${dishId} does not exist.`, { dish_id: dishId }, 404);
+  const [r] = await db.select().from(restaurants).where(eq(restaurants.id, d.restaurantId)).limit(1);
+  let blocked = 0;
+  for (const u of memberIds_unique(memberUserIds)) {
+    const p = await getProfile(ctx.db, u);
+    if (evaluateDish(constraintsFor(p), toPolicyDish(d), toPolicyRestaurant(r!)).length) blocked++;
+  }
+  return { dish: d, restaurant: r!, blocked };
+}
+const memberIds_unique = (a: string[]) => [...new Set(a)];
+
+function newToken() { const token = "grp_" + randomToken(24); return { token, hash: sha256(token) }; }
+
+export async function createGroup(ctx: Ctx, hostId: string, restaurantId: string) {
+  const [r] = await ctx.db.select().from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
+  if (!r) throw new AppError("NOT_FOUND", "Restaurant not found.", {}, 404);
+  const p = await getProfile(ctx.db, hostId);
+  if (r.city !== p.city) throw new AppError("CITY_MISMATCH", `This restaurant is in ${r.city}; you deliver to ${p.city}.`);
+  if (!r.isOpen) throw new AppError("RESTAURANT_CLOSED", "This restaurant is closed and cannot take orders.");
+  const { token, hash } = newToken();
+  const id = newId("grp"); const now = ctx.now();
+  await ctx.db.transaction(async (tx) => {
+    await tx.insert(groupOrders).values({ id, hostUserId: hostId, restaurantId, city: r.city, tokenHash: hash, status: "open", createdAt: now, expiresAt: new Date(now.getTime() + GROUP_TTL_HOURS * 3600_000) });
+    await tx.insert(groupMembers).values({ groupId: id, userId: hostId, joinedAt: now });
+  });
+  return { group_id: id, join_token: token, note: "Shown once. Rotate the link if it leaks." };
+}
+
+async function byToken(ctx: Ctx, token: string) {
+  const [g] = await ctx.db.select().from(groupOrders).where(eq(groupOrders.tokenHash, sha256(token.slice(0, 200)))).limit(1);
+  if (!g) throw new AppError("NOT_FOUND", "This invite link is invalid or was replaced.", {}, 404);
+  return g;
+}
+
+/** What an invitee may see BEFORE joining: nothing about the host's address, profile or other members' orders. */
+export async function previewJoin(ctx: Ctx, userId: string, token: string) {
+  const g = await byToken(ctx, token);
+  const [r] = await ctx.db.select({ name: restaurants.name, cuisine: restaurants.cuisine }).from(restaurants).where(eq(restaurants.id, g.restaurantId));
+  const [h] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, g.hostUserId));
+  const ids = await memberIds(ctx.db, g.id);
+  return { group_id: g.id, restaurant: { restaurant_id: g.restaurantId, name: r!.name, cuisine: r!.cuisine }, host_name: h!.name, city: g.city, member_count: ids.length, status: effectiveStatus(ctx, g), already_member: ids.includes(userId) };
+}
+
+export async function joinGroup(ctx: Ctx, userId: string, token: string) {
+  const g = await byToken(ctx, token);
+  const ids = await memberIds(ctx.db, g.id);
+  if (ids.includes(userId)) return { group_id: g.id, already_member: true };
+  assertWritable(ctx, g);
+  const p = await getProfile(ctx.db, userId);
+  if (p.city !== g.city) throw new AppError("CITY_MISMATCH", `This group delivers in ${g.city}; your city is ${p.city}.`);
+  if (ids.length >= MAX_MEMBERS) throw new AppError("GROUP_CLOSED", "This group is full.", {}, 409);
+  // Items already in the group must be safe for the newcomer too.
+  const items = await ctx.db.select({ dishId: groupItems.dishId }).from(groupItems).where(eq(groupItems.groupId, g.id));
+  for (const dishId of new Set(items.map((i) => i.dishId))) {
+    const c = await conflictsFor(ctx.db, dishId, [userId], ctx);
+    if (c.blocked) throw new AppError("GROUP_CONFLICT", "Some dishes already in this group aren't safe for your diet or allergens. Ask the host to remove them, or order separately.", {}, 409);
+  }
+  await ctx.db.insert(groupMembers).values({ groupId: g.id, userId, joinedAt: ctx.now() }).onConflictDoNothing();
+  return { group_id: g.id, already_member: false };
+}
+
+export async function setItem(ctx: Ctx, userId: string, groupId: string, dishId: string, quantity: number) {
+  const g = await asMember(ctx, userId, groupId);
+  assertWritable(ctx, g);
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QTY_PER_LINE)
+    throw new AppError("INVALID_QUANTITY", `Quantity must be a whole number from 0 to ${MAX_QTY_PER_LINE}.`);
+  if (quantity === 0) { await ctx.db.delete(groupItems).where(and(eq(groupItems.groupId, groupId), eq(groupItems.userId, userId), eq(groupItems.dishId, dishId))); return getGroup(ctx, userId, groupId); }
+  const members = await memberIds(ctx.db, groupId);
+  const c = await conflictsFor(ctx.db, dishId, members, ctx);
+  if (c.restaurant.id !== g.restaurantId) throw new AppError("DISH_RESTAURANT_MISMATCH", "That dish isn't on this group's restaurant menu.");
+  if (!c.restaurant.isOpen) throw new AppError("RESTAURANT_CLOSED", "This restaurant is closed and cannot take orders.");
+  if (c.blocked) throw new AppError("GROUP_CONFLICT", "That dish isn't safe for everyone in this group, so it can't be added.", {}, 409);
+  await ctx.db.insert(groupItems).values({ groupId, userId, dishId, quantity }).onConflictDoUpdate({ target: [groupItems.groupId, groupItems.userId, groupItems.dishId], set: { quantity } });
+  return getGroup(ctx, userId, groupId);
+}
+
+export async function getGroup(ctx: Ctx, userId: string, groupId: string) {
+  const g = await asMember(ctx, userId, groupId);
+  const ids = await memberIds(ctx.db, groupId);
+  const us = await ctx.db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids));
+  const items = await ctx.db.select({ userId: groupItems.userId, dishId: groupItems.dishId, qty: groupItems.quantity, name: dishes.name, price: dishes.pricePaise, veg: dishes.vegType })
+    .from(groupItems).innerJoin(dishes, eq(dishes.id, groupItems.dishId)).where(eq(groupItems.groupId, groupId));
+  const [r] = await ctx.db.select().from(restaurants).where(eq(restaurants.id, g.restaurantId));
+  const members = us.map((u) => {
+    const mine = items.filter((i) => i.userId === u.id);
+    // user ids are only shown to the host (needed to remove a member)
+    return {
+      user_id: u.id === userId || g.hostUserId === userId ? u.id : undefined, name: u.name, is_host: u.id === g.hostUserId, is_you: u.id === userId,
+      items: mine.map((i) => ({ dish_id: i.dishId, name: i.name, quantity: i.qty, unit_price_inr: i.price / 100, line_total_inr: (i.price * i.qty) / 100, veg_type: i.veg })),
+      subtotal_inr: mine.reduce((s, i) => s + i.price * i.qty, 0) / 100,
+    };
+  }).sort((a, b) => Number(b.is_host) - Number(a.is_host) || a.name.localeCompare(b.name));
+  const totalPaise = items.reduce((s, i) => s + i.price * i.qty, 0);
+  return {
+    group_id: g.id, status: effectiveStatus(ctx, g), is_host: g.hostUserId === userId, restaurant: { restaurant_id: r!.id, name: r!.name, cuisine: r!.cuisine, is_open: r!.isOpen },
+    city: g.city, expires_at: g.expiresAt.toISOString(), order_id: g.status === "placed" ? g.orderId : null, members, total_inr: totalPaise / 100, max_members: MAX_MEMBERS,
+    rule: "Every dish must be safe for every member. Payment and delivery are simulated; the host checks out for the whole group.",
+  };
+}
+
+async function hostOnly(ctx: Ctx, userId: string, groupId: string) {
+  const g = await asMember(ctx, userId, groupId);
+  if (g.hostUserId !== userId) throw new AppError("FORBIDDEN", "Only the host can do that.", {}, 403);
+  return g;
+}
+export async function setLocked(ctx: Ctx, userId: string, groupId: string, locked: boolean) {
+  const g = await hostOnly(ctx, userId, groupId);
+  const st = effectiveStatus(ctx, g);
+  if (st !== "open" && st !== "locked") throw new AppError("GROUP_CLOSED", `This group order is ${st}.`, {}, 409);
+  await ctx.db.update(groupOrders).set({ status: locked ? "locked" : "open" }).where(eq(groupOrders.id, groupId));
+  return getGroup(ctx, userId, groupId);
+}
+export async function rotateLink(ctx: Ctx, userId: string, groupId: string) {
+  await hostOnly(ctx, userId, groupId);
+  const { token, hash } = newToken();
+  await ctx.db.update(groupOrders).set({ tokenHash: hash }).where(eq(groupOrders.id, groupId));
+  return { join_token: token, note: "The previous link no longer works." };
+}
+export async function removeMember(ctx: Ctx, userId: string, groupId: string, memberId: string) {
+  const g = await hostOnly(ctx, userId, groupId);
+  assertWritable(ctx, g, true);
+  if (memberId === g.hostUserId) throw new AppError("VALIDATION_ERROR", "The host can't be removed. Cancel the group instead.");
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(groupItems).where(and(eq(groupItems.groupId, groupId), eq(groupItems.userId, memberId)));
+    await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, memberId)));
+  });
+  return getGroup(ctx, userId, groupId);
+}
+export async function leaveGroup(ctx: Ctx, userId: string, groupId: string) {
+  const g = await asMember(ctx, userId, groupId);
+  if (g.hostUserId === userId) throw new AppError("VALIDATION_ERROR", "The host can't leave. Cancel the group instead.");
+  assertWritable(ctx, g, true);
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(groupItems).where(and(eq(groupItems.groupId, groupId), eq(groupItems.userId, userId)));
+    await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)));
+  });
+  return { left: true };
+}
+export async function cancelGroup(ctx: Ctx, userId: string, groupId: string) {
+  const g = await hostOnly(ctx, userId, groupId);
+  if (["placed", "cancelled"].includes(g.status)) throw new AppError("GROUP_CLOSED", `This group order is ${g.status}.`, {}, 409);
+  await ctx.db.update(groupOrders).set({ status: "cancelled" }).where(eq(groupOrders.id, groupId));
+  return getGroup(ctx, userId, groupId);
+}
+
+/** Aggregate quantity per dish across members. */
+async function totalsByDish(db: Db | Tx, groupId: string) {
+  const rows = await db.select({ dishId: groupItems.dishId, q: groupItems.quantity }).from(groupItems).where(eq(groupItems.groupId, groupId));
+  const m = new Map<string, number>(); for (const r of rows) m.set(r.dishId, (m.get(r.dishId) ?? 0) + r.q);
+  return m;
+}
+
+/**
+ * Host-only. Re-validates every dish against every CURRENT member, then fills the host's cart. The host's cart is replaced
+ * (the UI says so). Nothing is ordered here: the host still goes through preview → explicit approval → place.
+ */
+export async function finalizeGroup(ctx: Ctx, userId: string, groupId: string) {
+  const g = await hostOnly(ctx, userId, groupId);
+  assertWritable(ctx, g, true);
+  const totals = await totalsByDish(ctx.db, groupId);
+  if (totals.size === 0) throw new AppError("EMPTY_CART", "Nobody has added any dishes yet.");
+  const members = await memberIds(ctx.db, groupId);
+  for (const [dishId, qty] of totals) {
+    if (qty > MAX_QTY_PER_LINE) throw new AppError("INVALID_QUANTITY", `Together the group asked for ${qty} of one dish; the limit is ${MAX_QTY_PER_LINE} per dish.`, { dish_id: dishId });
+    const c = await conflictsFor(ctx.db, dishId, members, ctx);
+    if (c.blocked) throw new AppError("GROUP_CONFLICT", "A dish in this group is no longer safe for everyone. Remove it and try again.", {}, 409);
+  }
+  try {
+    await mutateCart(ctx, userId, { kind: "clear" });
+    for (const [dishId, qty] of totals) await mutateCart(ctx, userId, { kind: "add", dishId, qty });
+  } catch (e) { await mutateCart(ctx, userId, { kind: "clear" }).catch(() => undefined); throw e; }
+  await ctx.db.update(groupOrders).set({ status: "checkout" }).where(eq(groupOrders.id, groupId));
+  return { group_id: groupId, status: "checkout", next: "/checkout" };
+}
+
+/** Called inside placeOrder's transaction: marks the host's group as placed only if the order is exactly the group's items. */
+export async function markGroupPlaced(tx: Tx, hostId: string, orderId: string, restaurantId: string, lines: { dishId: string; quantity: number }[]) {
+  const [g] = await tx.select().from(groupOrders).where(and(eq(groupOrders.hostUserId, hostId), eq(groupOrders.status, "checkout"), eq(groupOrders.restaurantId, restaurantId))).limit(1);
+  if (!g) return;
+  const want = await totalsByDish(tx, g.id);
+  const got = new Map(lines.map((l) => [l.dishId, l.quantity]));
+  if (want.size !== got.size || [...want].some(([d, q]) => got.get(d) !== q)) return;
+  await tx.update(groupOrders).set({ status: "placed", orderId }).where(eq(groupOrders.id, g.id));
+}
+
+/** The user's recent groups (as host or member), newest first. */
+export async function listGroups(ctx: Ctx, userId: string) {
+  const mine = await ctx.db.select({ id: groupMembers.groupId }).from(groupMembers).where(eq(groupMembers.userId, userId));
+  if (!mine.length) return { groups: [] };
+  const gs = await ctx.db.select().from(groupOrders).where(inArray(groupOrders.id, mine.map((m) => m.id)));
+  const rs = new Map((await ctx.db.select({ id: restaurants.id, name: restaurants.name }).from(restaurants)).map((r) => [r.id, r.name]));
+  const out = [];
+  for (const g of gs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 10))
+    out.push({ group_id: g.id, restaurant: rs.get(g.restaurantId) ?? "", status: effectiveStatus(ctx, g), is_host: g.hostUserId === userId, member_count: (await memberIds(ctx.db, g.id)).length, created_at: g.createdAt.toISOString() });
+  return { groups: out };
+}

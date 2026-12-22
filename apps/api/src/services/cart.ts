@@ -1,0 +1,139 @@
+import { eq, inArray, and, isNull } from "drizzle-orm";
+import { estimateEta, evaluateCart, type CartLineInput, type Violation } from "@twiggy/core";
+import type { Db } from "../db/client.js";
+import { cartItems, carts, confirmations, dishes, restaurants } from "../db/schema.js";
+import type { Ctx } from "../lib/ctx.js";
+import { AppError, type ErrorCode } from "../lib/errors.js";
+import { newId } from "../lib/ids.js";
+import { suggestAlternatives, toPolicyDish, toPolicyRestaurant, type DishRow, type RestaurantRow } from "./catalog.js";
+import { constraintsFor, getProfile } from "./profile.js";
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export type CartOp =
+  | { kind: "add"; dishId: string; qty: number }
+  | { kind: "set"; dishId: string; qty: number }
+  | { kind: "remove"; dishId: string }
+  | { kind: "replace"; oldDishId: string; newDishId: string }
+  | { kind: "clear" };
+
+const PRIORITY: ErrorCode[] = [
+  "ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "CITY_MISMATCH",
+  "BUDGET_EXCEEDED", "MULTI_RESTAURANT_CART", "INVALID_QUANTITY", "DISH_RESTAURANT_MISMATCH", "EMPTY_CART",
+];
+export function violationsToError(vs: Violation[]): AppError {
+  const code = PRIORITY.find((c) => vs.some((v) => v.code === c)) ?? "POLICY_VIOLATION";
+  const first = vs.find((v) => v.code === code)!;
+  return new AppError(code, first.message, { violations: vs });
+}
+
+export async function ensureCart(tx: Tx, userId: string): Promise<typeof carts.$inferSelect> {
+  await tx.insert(carts).values({ id: newId("cart"), userId }).onConflictDoNothing({ target: carts.userId });
+  const [c] = await tx.select().from(carts).where(eq(carts.userId, userId)).for("update");
+  return c!;
+}
+
+export interface LoadedLine { dish: DishRow; restaurant: RestaurantRow; quantity: number }
+
+export async function loadLines(tx: Tx | Db, cartId: string): Promise<LoadedLine[]> {
+  const items = await tx.select().from(cartItems).where(eq(cartItems.cartId, cartId));
+  if (!items.length) return [];
+  const ds = await tx.select().from(dishes).where(inArray(dishes.id, items.map((i) => i.dishId)));
+  const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
+  const rMap = new Map(rs.map((r) => [r.id, r]));
+  const dMap = new Map(ds.map((d) => [d.id, d]));
+  return items.map((i) => ({ dish: dMap.get(i.dishId)!, restaurant: rMap.get(dMap.get(i.dishId)!.restaurantId)!, quantity: i.quantity }))
+    .sort((a, b) => a.dish.id.localeCompare(b.dish.id));
+}
+
+export const toPolicyLines = (ls: LoadedLine[]): CartLineInput[] =>
+  ls.map((l) => ({ dish: toPolicyDish(l.dish), restaurant: toPolicyRestaurant(l.restaurant), quantity: l.quantity }));
+
+export async function viewCart(db: Db | Tx, userId: string) {
+  const profile = await getProfile(db as Db, userId);
+  const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+  const lines = cart ? await loadLines(db, cart.id) : [];
+  const cons = constraintsFor(profile, cart?.maxTotalPaise ? { maxTotalPaise: cart.maxTotalPaise } : {});
+  const ev = evaluateCart(cons, toPolicyLines(lines));
+  const eta = lines.length
+    ? estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: lines[0]!.restaurant.lat, lng: lines[0]!.restaurant.lng }, { lat: profile.lat, lng: profile.lng })
+    : null;
+  return {
+    cart_id: cart?.id ?? null,
+    version: cart?.version ?? 0,
+    restaurant: lines.length ? { restaurant_id: lines[0]!.restaurant.id, name: lines[0]!.restaurant.name } : null,
+    items: lines.map((l) => ({
+      dish_id: l.dish.id, name: l.dish.name, quantity: l.quantity, unit_price_inr: l.dish.pricePaise / 100,
+      line_total_inr: (l.dish.pricePaise * l.quantity) / 100, veg_type: l.dish.vegType, spice_level: l.dish.spiceLevel, allergens: l.dish.allergens,
+    })),
+    total_inr: ev.totalPaise / 100,
+    total_paise: ev.totalPaise,
+    request_budget_inr: cart?.maxTotalPaise ? cart.maxTotalPaise / 100 : null,
+    eta,
+    issues: ev.violations,
+    requires_acknowledgement: ev.requiredAcks,
+    delivery_city: profile.city,
+  };
+}
+
+/** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
+export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: { maxTotalPaise?: number } = {}) {
+  const profile = await getProfile(ctx.db, userId);
+  try {
+    await ctx.db.transaction(async (tx) => {
+      const cart = await ensureCart(tx, userId);
+      const current = new Map((await tx.select().from(cartItems).where(eq(cartItems.cartId, cart.id))).map((i) => [i.dishId, i.quantity]));
+
+      const mustExist = async (id: string) => {
+        const [d] = await tx.select({ id: dishes.id }).from(dishes).where(eq(dishes.id, id)).limit(1);
+        if (!d) throw new AppError("NOT_FOUND", `Dish ${id} does not exist.`, { dish_id: id }, 404);
+      };
+      const qtyOk = (q: number) => {
+        if (!Number.isInteger(q) || q < 1 || q > 25)
+          throw new AppError("INVALID_QUANTITY", "Quantity must be an integer between 1 and 25.", { quantity: q });
+      };
+      switch (op.kind) {
+        case "add": await mustExist(op.dishId); qtyOk(op.qty); current.set(op.dishId, (current.get(op.dishId) ?? 0) + op.qty); qtyOk(current.get(op.dishId)!); break;
+        case "set": await mustExist(op.dishId); qtyOk(op.qty); if (!current.has(op.dishId)) throw new AppError("NOT_FOUND", "That dish is not in the cart.", { dish_id: op.dishId }, 404); current.set(op.dishId, op.qty); break;
+        case "remove": if (!current.delete(op.dishId)) throw new AppError("NOT_FOUND", "That dish is not in the cart.", { dish_id: op.dishId }, 404); break;
+        case "replace": {
+          await mustExist(op.newDishId);
+          const q = current.get(op.oldDishId);
+          if (q === undefined) throw new AppError("NOT_FOUND", "The dish to replace is not in the cart.", { dish_id: op.oldDishId }, 404);
+          current.delete(op.oldDishId); current.set(op.newDishId, (current.get(op.newDishId) ?? 0) + q); qtyOk(current.get(op.newDishId)!); break;
+        }
+        case "clear": current.clear(); break;
+      }
+
+      const cap = opts.maxTotalPaise ?? cart.maxTotalPaise ?? undefined;
+      if (op.kind !== "remove" && op.kind !== "clear" && current.size) {
+        const ds = await tx.select().from(dishes).where(inArray(dishes.id, [...current.keys()]));
+        const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
+        const rMap = new Map(rs.map((r) => [r.id, r]));
+        const lines: CartLineInput[] = ds.map((d) => ({ dish: toPolicyDish(d), restaurant: toPolicyRestaurant(rMap.get(d.restaurantId)!), quantity: current.get(d.id)! }));
+        const ev = evaluateCart(constraintsFor(profile, cap ? { maxTotalPaise: cap } : {}), lines);
+        if (!ev.ok) throw violationsToError(ev.violations);
+      }
+
+      await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+      if (current.size) await tx.insert(cartItems).values([...current].map(([dishId, quantity]) => ({ cartId: cart.id, dishId, quantity })));
+      const first = [...current.keys()][0];
+      const restaurantId = first ? (await tx.select({ r: dishes.restaurantId }).from(dishes).where(eq(dishes.id, first)).limit(1))[0]!.r : null;
+      await tx.update(carts).set({
+        restaurantId, version: cart.version + 1, updatedAt: ctx.now(),
+        maxTotalPaise: current.size ? (cap ?? null) : null,
+      }).where(eq(carts.id, cart.id));
+      // Any cart change invalidates outstanding confirmations.
+      await tx.update(confirmations).set({ supersededAt: ctx.now() })
+        .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));
+    });
+  } catch (e) {
+    // Alternatives are computed AFTER rollback (never inside the transaction).
+    if (e instanceof AppError && (op.kind === "add" || op.kind === "replace") && ["ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "BUDGET_EXCEEDED"].includes(e.code)) {
+      const target = op.kind === "add" ? op.dishId : op.newDishId;
+      throw new AppError(e.code, e.message, { ...e.details, rejected_dish_id: target, safe_alternatives: await suggestAlternatives(ctx.db, userId, target) });
+    }
+    throw e;
+  }
+  return viewCart(ctx.db, userId);
+}

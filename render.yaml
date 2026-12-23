@@ -1,12 +1,12 @@
 # Render Blueprint: New > Blueprint > pick this repo. Fill the values marked "sync: false" when prompted.
-# Starter instances do not sleep (free ones do, and the first request after idle takes about a minute).
+# FREE plan: instances sleep after ~15 minutes without traffic and need about a minute to wake (see DEPLOY.md, "Free tier").
 services:
   - type: web
     name: twiggy-api
     runtime: docker
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
-    plan: starter
+    plan: free
     healthCheckPath: /ready
     envVars:
       - { key: NODE_ENV, value: production }
@@ -23,6 +23,6 @@ services:
     runtime: docker
     dockerfilePath: ./apps/web/Dockerfile
     dockerContext: .
-    plan: starter
+    plan: free
     envVars:
       - { key: API_ORIGIN, sync: false }         # the API service's public URL (baked in at build time)

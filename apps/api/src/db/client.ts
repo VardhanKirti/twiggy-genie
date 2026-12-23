@@ -19,11 +19,18 @@ export async function createDb(opts: { url?: string | undefined; dataDir?: strin
     const { default: pg } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
     const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-    const pool = new pg.Pool({ connectionString: opts.url, max: 10 });
+    // Managed Postgres (Neon free tier) suspends when idle and drops its connections. Without an 'error' listener, a dropped IDLE
+    // connection is an unhandled event that kills the Node process; with it, the pool simply discards the client and reconnects.
+    // Short idle timeout: stale connections are closed by us first, and the database is allowed to sleep. The connect timeout covers a cold wake-up.
+    const poolOpts = { connectionString: opts.url, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 15_000 };
+    const onPoolError = (name: string) => (e: Error) => console.error(JSON.stringify({ level: "warn", msg: "pg_pool_idle_client_error", pool: name, error: String(e.message).slice(0, 200) }));
+    const pool = new pg.Pool({ ...poolOpts, max: 10 });
+    pool.on("error", onPoolError("main"));
     const db = drizzle(pool, { schema });
     await migrate(db, { migrationsFolder });
     // Separate connections keep long chat turns from exhausting the commerce pool.
-    const locks = new pg.Pool({ connectionString: opts.url, max: 4, connectionTimeoutMillis: 5000 });
+    const locks = new pg.Pool({ ...poolOpts, max: 4, connectionTimeoutMillis: 5000 });
+    locks.on("error", onPoolError("locks"));
     return {
       db: db as unknown as Db,
       async withConversationLock(id, fn) {

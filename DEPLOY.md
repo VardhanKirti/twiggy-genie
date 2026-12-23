@@ -34,7 +34,20 @@ You should see the eight required tools. Then open the web address: sign up, cha
 
 **6. Finish.** Put the web URL, `<api>/mcp` and the token instructions in the README, and push.
 
-**Plans and cost.** `render.yaml` asks for the `starter` plan (about 7 USD per service per month) so the API never sleeps. A free instance sleeps after about 15 minutes idle, takes about a minute to wake, and the order simulator pauses while it sleeps. Free instance hours are shared across your whole Render workspace, so check what your existing services already use. If you must use free, make sure to hit `/ready` a few minutes before judging.
+## Free tier: what to expect and how to prepare for judging
+
+`render.yaml` uses Render's **free** plan for both services and Neon's free database, so this costs nothing. Know these limits:
+
+* **Sleeping.** A free service sleeps after about 15 minutes without traffic and takes about a minute to wake. The first request after a sleep is slow and can time out; the next ones are fast. A judge's automated client that calls `/api/eval/token` right after a sleep may see that first call fail.
+* **Free hours are shared.** Render gives about 750 free instance hours a month **per workspace**. One service awake all month uses about 744, so two services awake 24/7 would exhaust the month in about two weeks, and anything else free in the same workspace counts too (check **Billing** for your current usage). Keep the services awake only when needed.
+* **The database does not expire** on Neon's free plan. It suspends when idle and wakes in about a second. (Render's own free Postgres expires after 30 days, which is why this guide uses Neon.)
+* **Orders pause while asleep.** The order simulator is stored in the database, so a sleeping API simply catches up when it wakes.
+
+**Keep it awake during judging (free).** Create a free account at uptimerobot.com and add two HTTP monitors with a 5-minute interval: `https://<api>/ready` and `https://<web>/`. Start them the evening **before** judging begins, verify both show "Up", and **pause both monitors as soon as judging ends** to protect your free hours. Do not leave them running for weeks.
+
+**Before you submit.** About 10 minutes before you send the links, open `https://<api>/ready` and `https://<web>/` yourself and wait until both answer. Then run the smoke test again (step 5). If judges will test later than 15 minutes from now, keep the monitors running.
+
+**If a judge's first call times out,** it is the wake-up. Tell them in the README: "free hosting: the first request after idle takes about a minute; retry once."
 
 **If something is wrong.** `/ready` fails: check `DATABASE_URL` (direct string, ends `sslmode=require`). Web loads but data is missing or API calls fail: `API_ORIGIN` was wrong at build time, rebuild the web service. "CSRF check failed": `WEB_ORIGIN` is not exactly the address in your browser. Genie says its models are at their limits: free-tier quota, everything else still works.
 

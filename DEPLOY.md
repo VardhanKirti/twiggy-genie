@@ -1,4 +1,46 @@
-# Deploying Twiggy Genie on one small server (about 30 minutes)
+# Deploying Twiggy Genie
+
+Two ways: **Option A, Render + Neon** (below) or **Option B, one small server** (further down).
+
+## Option A: Render + Neon (about 30 minutes)
+
+You need GitHub, Neon (database) and Render (hosting). The repo's `render.yaml` defines both services.
+
+**1. Database (Neon).** Create a project at neon.tech. In **Connection Details** turn **Pooled connection OFF** and copy the string (`postgresql://...?sslmode=require`). Use the direct, non-pooled string.
+
+**2. Create both services (Render Blueprint).** Render dashboard, **New > Blueprint**, pick the `twiggy-genie` repo. Render shows two services, `twiggy-api` and `twiggy-web`, and asks for the secret values. Fill them with the addresses Render will give them (`https://<service-name>.onrender.com`; if a name is taken Render adds a suffix, and you fix the values in step 4):
+
+| Service | Variable | Value |
+|---|---|---|
+| twiggy-api | `DATABASE_URL` | the Neon string |
+| twiggy-api | `PUBLIC_BASE_URL` | `https://twiggy-api.onrender.com` |
+| twiggy-api | `WEB_ORIGIN` | `https://twiggy-web.onrender.com` |
+| twiggy-api | `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `KILO_API_KEY` | your keys (Genie chat only) |
+| twiggy-web | `API_ORIGIN` | `https://twiggy-api.onrender.com` |
+
+**3. Deploy.** Click **Apply**. The API's first start migrates the database and loads 120 restaurants and 3,000 dishes. It is ready when `https://<api>/ready` returns `{"status":"ready"}`.
+
+**4. Check the real addresses.** Open each service and read its URL at the top. If either differs from what you typed: fix `PUBLIC_BASE_URL` and `WEB_ORIGIN` on the API, and `API_ORIGIN` on the web service, then **Manual Deploy > Clear build cache & deploy** on the web service (`API_ORIGIN` is baked in at build time).
+
+**5. Smoke test (no AI used).** From PowerShell, with your real API address:
+```powershell
+$API = "https://twiggy-api.onrender.com"
+Invoke-RestMethod "$API/ready"
+$t = (Invoke-RestMethod -Method Post "$API/api/eval/token" -ContentType "application/json" -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token
+$h = @{ Authorization = "Bearer $t"; Accept = "application/json, text/event-stream" }
+(Invoke-RestMethod -Method Post "$API/mcp" -Headers $h -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}').result.tools.name
+```
+You should see the eight required tools. Then open the web address: sign up, change your diet on **Profile** (a green "Saved" appears), add a dish, preview and place an order, and open its tracking page.
+
+**6. Finish.** Put the web URL, `<api>/mcp` and the token instructions in the README, and push.
+
+**Plans and cost.** `render.yaml` asks for the `starter` plan (about 7 USD per service per month) so the API never sleeps. A free instance sleeps after about 15 minutes idle, takes about a minute to wake, and the order simulator pauses while it sleeps. Free instance hours are shared across your whole Render workspace, so check what your existing services already use. If you must use free, make sure to hit `/ready` a few minutes before judging.
+
+**If something is wrong.** `/ready` fails: check `DATABASE_URL` (direct string, ends `sslmode=require`). Web loads but data is missing or API calls fail: `API_ORIGIN` was wrong at build time, rebuild the web service. "CSRF check failed": `WEB_ORIGIN` is not exactly the address in your browser. Genie says its models are at their limits: free-tier quota, everything else still works.
+
+---
+
+## Option B: one small server (Docker + Caddy)
 
 One virtual machine runs everything with Docker: database, API, website and an HTTPS proxy (Caddy). The website, the API and the MCP endpoint all live at **one address**, `https://YOUR-DOMAIN`, and the MCP endpoint is `https://YOUR-DOMAIN/mcp`.
 
@@ -69,6 +111,3 @@ Data lives in a Docker volume and survives restarts and updates.
 - **Browser warns about the certificate:** DNS has not pointed at the server yet, or ports 80/443 are blocked. Check the firewall and `docker compose -f docker-compose.prod.yml logs caddy`.
 - **"CSRF check failed" on save or order:** `DOMAIN` in `.env` does not match the address you open. Fix it and restart the `api` container.
 - **Genie says its AI models are at their limits:** free-tier quota. Browsing, cart, checkout and the MCP endpoint are unaffected.
-
-## Alternative: Render
-`render.yaml` is a Blueprint for Render (two services plus an external database such as Neon). It is optional and untested against a live account.

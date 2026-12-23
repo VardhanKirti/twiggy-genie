@@ -31,7 +31,7 @@ services:
       PORT: "3001"
       PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
       WEB_ORIGIN: https://${DOMAIN}
-      SIM_SPEED: ${SIM_SPEED:-30}
+      SIM_SPEED: ${SIM_SPEED:-1}
     depends_on:
       db:
         condition: service_healthy

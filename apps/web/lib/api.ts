@@ -57,7 +57,7 @@ export interface SearchResult {
   eligible_dish_count: number; filtered_out: Record<string, number>;
   results: { restaurant_id: string; name: string; cuisine: string; rating: number; price_band: number; is_open: boolean; distance_km: number; dishes: Dish[] }[];
 }
-export interface CartItem { dish_id: string; name: string; quantity: number; unit_price_inr: number; line_total_inr: number; veg_type: string; spice_level: number; allergens: string[] }
+export interface CartItem { dish_id: string; name: string; quantity: number; unit_price_inr: number; line_total_inr: number; veg_type: string; rating?: number; spice_level: number; allergens: string[] }
 export interface Cart {
   cart_id: string | null; version: number; restaurant: { restaurant_id: string; name: string } | null; items: CartItem[]; total_inr: number;
   eta: Eta | null; issues: { code: string; message: string; dishId?: string }[]; requires_acknowledgement: string[]; delivery_city: string;

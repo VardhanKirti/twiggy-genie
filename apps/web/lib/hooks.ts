@@ -60,6 +60,21 @@ export function useCartMutation() {
     onSettled: () => { void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); },
   });
 }
+/** How many of a dish the visible cart holds, and how to take one off it. A shared cart's line wins: it is what the panel shows. */
+export function useDishQuantity(dishId: string, restaurantId: string, cart: Cart | undefined, shared: GroupView | null | undefined) {
+  const qc = useQueryClient();
+  const own = cart?.items.find((i) => i.dish_id === dishId)?.quantity ?? 0;
+  const group = shared?.status === "open" && shared.restaurant.restaurant_id === restaurantId ? shared : null;
+  const mine = group?.members.find((m) => m.is_you)?.items.find((i) => i.dish_id === dishId)?.quantity ?? 0;
+  const m = useMutation({
+    mutationFn: async () => {
+      if (own > 0) await api.tool(own === 1 ? "remove_from_cart" : "update_cart_item", own === 1 ? { dish_id: dishId } : { dish_id: dishId, quantity: own - 1 });
+      else if (group) await api.put(`/api/groups/${group.group_id}/items`, { dish_id: dishId, quantity: mine - 1 });
+    },
+    onSettled: async () => { await Promise.all([qc.invalidateQueries({ queryKey: qk.cart }), qc.invalidateQueries({ queryKey: qk.activeGroup })]); },
+  });
+  return { quantity: mine || own, decrease: () => m.mutate(), decreasing: m.isPending, error: m.error?.message ?? null };
+}
 export function useOrders(enabled = true) {
   return useQuery({ queryKey: qk.orders, enabled, queryFn: () => api.tool<{ orders: Order[] }>("list_orders", { limit: 20 }).then((r) => r.orders) });
 }

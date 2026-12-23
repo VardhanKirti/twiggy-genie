@@ -53,3 +53,24 @@ test("while sharing, dishes added from the menu or by Genie's tools show in the 
   await expect(panel(page).getByRole("button", { name: "Review order" })).toBeVisible();
   await badge(page, 3);
 });
+
+test("the menu shows what is in the cart and can take it back off, shared or not", async ({ page, context }) => {
+  await signUp(context, { diet: "nonveg", allergens: [], budget: 100000 });
+  const [a] = await twoPlaces(context);
+  const d = a.dishes[0]!;
+  const remove = () => page.getByRole("button", { name: `Remove one ${d.name}`, exact: true }).first().click();
+  await page.goto(`/r/${a.id}`);
+  await add(page, d);
+  await expect(page.getByText("1 in cart").first()).toBeVisible();
+  await add(page, d);
+  await badge(page, 2);
+  await remove();
+  await badge(page, 1);
+  await panel(page).getByRole("button", { name: "Generate invite link" }).click();
+  await add(page, d);
+  await expect(panel(page).getByText(`2 × ${d.name}`)).toBeVisible();
+  await remove();
+  await expect(panel(page).getByText(`1 × ${d.name}`)).toBeVisible();
+  await remove();
+  await expect(page.getByText("1 in cart")).toHaveCount(0);
+});

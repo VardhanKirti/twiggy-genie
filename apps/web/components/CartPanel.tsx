@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bike, Minus, Plus, ShoppingBag, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, Bike, Minus, Plus, ShoppingBag, Star, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCartUi } from "@/app/providers";
@@ -8,7 +8,7 @@ import { ApiError, api } from "@/lib/api";
 import { cartSummary, qk, useActiveGroup, useCart, useCartMutation, useGroupLive, useMe } from "@/lib/hooks";
 import { inr } from "@/lib/format";
 import SharedCart from "./SharedCart";
-import { DietMark, Empty, Modal, Notice, Skeleton, Button } from "./ui";
+import { DietMark, Empty, Modal, Notice, Skeleton, Spice, Button } from "./ui";
 
 export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
   const me = useMe(); const cart = useCart(); const shared = useActiveGroup(!!me.data).data;
@@ -38,7 +38,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
   const err = mut.error instanceof ApiError ? mut.error : null;
   return (
     <div className={shared ? "flex flex-col" : "flex h-full flex-col"}>
-      <div className={shared ? "space-y-4 p-5" : "flex-1 space-y-4 overflow-y-auto p-5"}>
+      <div className={shared ? "space-y-3 px-5 py-3" : "flex-1 space-y-3 overflow-y-auto px-5 py-3"}>
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-muted">{shared ? "Your own cart · from" : "From"}</p>
           <Link href={`/r/${c.restaurant?.restaurant_id}`} onClick={onNavigate} className="inline-flex min-h-11 items-center font-display text-lg font-bold hover:underline">{c.restaurant?.name}</Link>
@@ -46,27 +46,32 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
         {err && <Notice tone="error" title="That change was blocked">{err.message}</Notice>}
         <ul className="divide-y divide-line">
           {c.items.map((i) => (
-            <li key={i.dish_id} className="flex items-start gap-3 py-3">
-              <div className="mt-1"><DietMark type={i.veg_type as "veg" | "egg" | "nonveg"} /></div>
+            <li key={i.dish_id} className="flex items-center gap-2 py-2">
+              <div className="self-start pt-1"><DietMark type={i.veg_type as "veg" | "egg" | "nonveg"} /></div>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{i.name}</p>
-                <p className="text-sm text-muted">{inr(i.unit_price_inr)} each</p>
-                <div className="mt-2 inline-flex items-center rounded-xl border border-line bg-paper">
-                  <button type="button" aria-label={`Decrease ${i.name}`} className="grid size-11 place-items-center rounded-l-xl hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
+                <p className="text-sm font-semibold leading-snug">{i.name}</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                  <b className="text-sm tabular-nums text-ink">{inr(i.line_total_inr)}</b>{i.quantity > 1 && <span>{inr(i.unit_price_inr)} each</span>}
+                  {i.rating != null && <span className="inline-flex items-center gap-0.5"><Star className="size-3 fill-saffron text-saffron" aria-hidden />{i.rating.toFixed(1)}<span className="sr-only"> out of 5</span></span>}
+                  <Spice level={i.spice_level} />
+                </p>
+              </div>
+              <div className="shrink-0">
+                <div className="inline-flex items-center rounded-lg border border-line bg-paper">
+                  <button type="button" aria-label={`Decrease ${i.name}`} className="grid h-11 w-9 place-items-center rounded-l-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
                     onClick={() => act(i.quantity <= 1 ? "remove_from_cart" : "update_cart_item", i.quantity <= 1 ? { dish_id: i.dish_id } : { dish_id: i.dish_id, quantity: i.quantity - 1 })}>
                     {i.quantity <= 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}</button>
-                  <span className="min-w-8 text-center text-sm font-bold" aria-live="polite">{i.quantity}</span>
-                  <button type="button" aria-label={`Increase ${i.name}`} className="grid size-11 place-items-center rounded-r-xl hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
+                  <span className="min-w-5 text-center text-sm font-bold" aria-live="polite">{i.quantity}</span>
+                  <button type="button" aria-label={`Increase ${i.name}`} className="grid h-11 w-9 place-items-center rounded-r-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
                     onClick={() => act("update_cart_item", { dish_id: i.dish_id, quantity: i.quantity + 1 })}><Plus className="size-4" aria-hidden /></button>
                 </div>
               </div>
-              <p className="font-bold tabular-nums">{inr(i.line_total_inr)}</p>
             </li>
           ))}
         </ul>
         {me.data && !shared && <div className="rounded-xl border border-dashed border-leaf/60 bg-sage/40 p-3">
           <p className="text-sm font-semibold">Want your friends to add items to your cart?</p>
-          <p className="text-xs text-muted">Make a link that works for 15 minutes. Their picks appear here as they add them.</p>
+          <p className="text-xs text-muted">Friends can add to this cart through a link that works for 15 minutes.</p>
           <Button variant="secondary" className="mt-2 w-full" onClick={() => share.mutate()} loading={share.isPending}><Users className="size-4" aria-hidden />Generate invite link</Button>
           {share.isError && <p className="mt-1 text-sm text-chili">{(share.error as Error).message}</p>}
         </div>}
@@ -76,14 +81,15 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
           </Notice>
         )}
       </div>
-      <div className="space-y-3 border-t border-line bg-cream p-5">
-        <div className="flex items-center justify-between text-lg font-bold"><span>Total</span><span className="tabular-nums">{inr(c.total_inr)}</span></div>
+      <div className="space-y-2 border-t border-line bg-cream px-5 py-3">
+        <div className="flex items-center gap-3 text-lg font-bold"><span>Total</span>
+          <button type="button" className="mr-auto min-h-11 text-sm font-medium text-muted underline underline-offset-2" onClick={() => act("clear_cart", {})}>Clear cart</button>
+          <span className="tabular-nums">{inr(c.total_inr)}</span></div>
         {c.eta && <p className="flex items-center gap-1.5 text-sm text-muted"><Bike className="size-4" aria-hidden />About {c.eta.minutes} min <span className="rounded bg-saffron-soft px-1.5 py-0.5 text-[11px] font-semibold text-ink">simulated</span></p>}
         {c.requires_acknowledgement.length > 0 && <p className="flex items-start gap-1.5 text-sm text-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-saffron" aria-hidden />This order needs an extra confirmation at checkout.</p>}
         <Link href="/checkout" onClick={onNavigate} aria-disabled={c.issues.length > 0} className={c.issues.length > 0 ? "pointer-events-none block opacity-50" : "block"}>
           <Button className="w-full" disabled={c.issues.length > 0}>Review order</Button>
         </Link>
-        <button type="button" className="min-h-11 w-full text-center text-sm font-medium text-muted underline-offset-2 hover:underline" onClick={() => act("clear_cart", {})}>Clear cart</button>
       </div>
     </div>
   );

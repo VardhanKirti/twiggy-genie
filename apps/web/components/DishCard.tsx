@@ -1,29 +1,29 @@
 "use client";
-import { Ban, Check, Clock, Plus, Star } from "lucide-react";
+import { Ban, Clock, Minus, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ApiError, allergenLabel, type Dish, type MenuDish } from "@/lib/api";
-import { useCartMutation } from "@/lib/hooks";
+import { useActiveGroup, useCart, useCartMutation, useDishQuantity } from "@/lib/hooks";
 import { BLOCK_LABEL, cn, inr } from "@/lib/format";
-import { useCartUi } from "@/app/providers";
 import { Button, DietMark, Modal, Notice, Spice } from "./ui";
 
 /** Adds a dish through the same policy-checked tool as MCP. Switching restaurants needs an explicit "start a new cart" decision. */
 export default function DishCard({ dish, restaurantName, restaurantId, loggedIn, onNeedLogin, reasons }: { reasons?: string[]; dish: Dish | MenuDish; restaurantName: string; restaurantId: string; loggedIn: boolean; onNeedLogin: () => void }) {
-  const mut = useCartMutation(); const { setOpen } = useCartUi();
-  const [added, setAdded] = useState(false); const [swap, setSwap] = useState(false); const [msg, setMsg] = useState<string | null>(null);
+  const mut = useCartMutation();
+  const cart = useCart(loggedIn); const shared = useActiveGroup(loggedIn).data;
+  const { quantity, decrease, decreasing, error: decreaseError } = useDishQuantity(dish.dish_id, restaurantId, cart.data, shared);
+  const [swap, setSwap] = useState(false); const [msg, setMsg] = useState<string | null>(null);
   const blocked = "orderable" in dish && !dish.orderable ? dish.blocked_by : [];
 
   const add = () => {
     if (!loggedIn) return onNeedLogin();
     setMsg(null);
     mut.mutate({ tool: "add_to_cart", args: { dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId } }, {
-      onSuccess: () => { setAdded(true); setTimeout(() => setAdded(false), 1600); },
       onError: (e) => { if (e instanceof ApiError && e.code === "MULTI_RESTAURANT_CART") setSwap(true); else setMsg(e.message); },
     });
   };
   const startNew = async () => {
     setSwap(false);
-    try { await mut.mutateAsync({ tool: "clear_cart", args: {} }); await mut.mutateAsync({ tool: "add_to_cart", args: { dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId } }); setAdded(true); setTimeout(() => setAdded(false), 1600); }
+    try { await mut.mutateAsync({ tool: "clear_cart", args: {} }); await mut.mutateAsync({ tool: "add_to_cart", args: { dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId } }); }
     catch (e) { setMsg((e as Error).message); }
   };
 
@@ -44,12 +44,22 @@ export default function DishCard({ dish, restaurantName, restaurantId, loggedIn,
       <div className="mt-auto pt-4">
         {blocked.length > 0 ? (
           <p className="flex items-center gap-1.5 rounded-xl bg-chili-soft px-3 py-2 text-sm font-semibold text-ink"><Ban className="size-4 text-chili" aria-hidden />{blocked.map((b) => BLOCK_LABEL[b] ?? b).join(" · ")}</p>
+        ) : quantity > 0 ? (
+          <div className="flex items-center justify-between rounded-xl border-2 border-leaf bg-sage/40">
+            <button type="button" aria-label={`Remove one ${dish.name}`} className="grid h-11 w-14 place-items-center rounded-l-lg hover:bg-sage disabled:opacity-40" disabled={mut.isPending || decreasing} onClick={decrease}>
+              {quantity === 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}
+            </button>
+            <span className="text-sm font-bold text-leaf-dark" aria-live="polite">{quantity} in cart</span>
+            <button type="button" aria-label={`Add ${dish.name} to cart`} className="grid h-11 w-14 place-items-center rounded-r-lg hover:bg-sage disabled:opacity-40" disabled={mut.isPending || decreasing || quantity >= 25} onClick={add}>
+              <Plus className="size-4" aria-hidden />
+            </button>
+          </div>
         ) : (
-          <Button variant={added ? "secondary" : "primary"} className="w-full" onClick={add} loading={mut.isPending && !swap} aria-label={`Add ${dish.name} to cart`}>
-            {added ? <><Check className="size-4" aria-hidden />Added</> : <><Plus className="size-4" aria-hidden />Add</>}
+          <Button className="w-full" onClick={add} loading={mut.isPending && !swap} aria-label={`Add ${dish.name} to cart`}>
+            <Plus className="size-4" aria-hidden />Add
           </Button>
         )}
-        {msg && <Notice tone="error" className="mt-2">{msg}</Notice>}
+        {(msg ?? decreaseError) && <Notice tone="error" className="mt-2">{msg ?? decreaseError}</Notice>}
       </div>
       <Modal open={swap} onClose={() => setSwap(false)} title="Start a new cart?">
         <div className="p-6">
@@ -58,7 +68,6 @@ export default function DishCard({ dish, restaurantName, restaurantId, loggedIn,
           <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setSwap(false)}>Keep current cart</Button><Button onClick={startNew}>Start new cart</Button></div>
         </div>
       </Modal>
-      {added && <span className="sr-only" role="status">{dish.name} added to cart. <button onClick={() => setOpen(true)}>Open cart</button></span>}
     </article>
   );
 }

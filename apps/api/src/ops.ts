@@ -40,7 +40,7 @@ const DishOut = z.object({
   dish_id: z.string(), name: z.string(), price_inr: inr, veg_type: z.enum(["veg", "egg", "nonveg"]), jain_friendly: z.boolean(),
   spice_level: z.number(), allergens: z.array(z.string()), prep_minutes: z.number(), rating: z.number(), eta_minutes: z.number().nullable(),
 });
-const CartItemOut = z.object({
+const CartItemOut = z.object({ rating: z.number().optional(),
   dish_id: z.string(), name: z.string(), quantity: z.number(), unit_price_inr: inr, line_total_inr: inr,
   veg_type: z.string(), spice_level: z.number(), allergens: z.array(z.string()),
 });

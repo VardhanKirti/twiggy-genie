@@ -64,7 +64,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
     restaurant: lines.length ? { restaurant_id: lines[0]!.restaurant.id, name: lines[0]!.restaurant.name } : null,
     items: lines.map((l) => ({
       dish_id: l.dish.id, name: l.dish.name, quantity: l.quantity, unit_price_inr: l.dish.pricePaise / 100,
-      line_total_inr: (l.dish.pricePaise * l.quantity) / 100, veg_type: l.dish.vegType, spice_level: l.dish.spiceLevel, allergens: l.dish.allergens,
+      line_total_inr: (l.dish.pricePaise * l.quantity) / 100, veg_type: l.dish.vegType, rating: l.dish.rating, spice_level: l.dish.spiceLevel, allergens: l.dish.allergens,
     })),
     total_inr: ev.totalPaise / 100,
     total_paise: ev.totalPaise,

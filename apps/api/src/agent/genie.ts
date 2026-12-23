@@ -242,6 +242,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         if (isPureApproval(userText) && known) {
           route = "order"; sink({ type: "route", route, constraints: state.constraints });
           pickedIds = [offer.dishId]; trace.push({ type: "substitution_accepted", dish_id: offer.dishId });
+          const held = cartCtx.cart as { items: unknown[]; restaurant: { restaurant_id: string } | null };
+          if (held.items.length && held.restaurant?.restaurant_id !== known.restaurantId) { await addPicked(offer.dishId, offer.quantity, userText); return await finish(); }
           const out = await run("cart", CART_SYSTEM, cartBrief(userText, offer.dishId, offer.quantity, true), await recentHistory(8), ["add_to_cart", "preview_order", "view_cart"]);
           finalText = out.text;
           if (cartMutated) { const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data; }
@@ -249,6 +251,19 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         }
         if (isPureDecline(userText)) { route = "order"; sink({ type: "route", route, constraints: state.constraints }); say("No problem, I haven't added anything. Tell me what you'd like instead."); return await finish(); }
         // anything else is a NEW request: the offer is dropped and the message is processed normally below
+      }
+
+      // ============ deterministic gate: yes / no to replacing another restaurant's cart ============
+      const swap = state.swap; state.swap = null; // consumed or dropped on any next message
+      if (swap && state.seenDishes[swap.dishId] && (isPureApproval(userText) || isPureDecline(userText))) {
+        route = "order"; sink({ type: "route", route, constraints: state.constraints });
+        if (isPureDecline(userText)) say(inUserLanguage(swap.said, "No problem, your cart is unchanged.", "Theek hai, aapka cart waisa hi hai.", "ठीक है, आपका कार्ट वैसा ही है।"));
+        else {
+          const cleared = await exec("clear_cart", {});
+          if (cleared.ok) await addPicked(swap.dishId, swap.quantity, swap.said);
+          else say(`${inUserLanguage(swap.said, "I couldn't empty the cart.", "Cart khali nahi ho paya.", "कार्ट खाली नहीं हो पाया।")} ${cleared.error.message}`);
+        }
+        return await finish();
       }
 
       // ============ deterministic gate: a pick from the options listed last turn ============
@@ -494,6 +509,17 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     /** Add the dish the user picked from the list and prepare its summary; every safety rule still runs inside the tools. */
     async function addPicked(dishId: string, quantity: number, said: string) {
       const d = state.seenDishes[dishId]!;
+      const cart = cartCtx.cart as { items: unknown[]; restaurant: { restaurant_id: string; name: string } | null };
+      if (cart.items.length && cart.restaurant && cart.restaurant.restaurant_id !== d.restaurantId && !executedOk.has("clear_cart")) {
+        state.swap = { dishId, quantity, said };
+        const from = cart.restaurant.name, to = state.seenRestaurants[d.restaurantId] ?? "";
+        lastCart = cartCtx.cart;
+        say(inUserLanguage(said,
+          `Your cart has items from ${from}, and one order can only come from one restaurant. Should I empty it and add ${d.name} from ${to}? Reply "yes" or "no". Nothing has changed yet.`,
+          `Aapke cart mein ${from} ka saaman hai, aur ek order ek hi restaurant se ho sakta hai. Cart khali karke ${to} ka ${d.name} add kar doon? "haan" ya "nahi" bolo. Abhi kuch nahi badla.`,
+          `आपके कार्ट में ${from} का सामान है, और एक ऑर्डर एक ही रेस्टोरेंट से हो सकता है। कार्ट खाली करके ${to} से ${d.name} जोड़ दूँ? "हाँ" या "नहीं" बोलें। अभी कुछ नहीं बदला है।`));
+        return;
+      }
       const added = await exec("add_to_cart", { dish_id: dishId, quantity });
       if (!added.ok) { say(`${inUserLanguage(said, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
       const pv = await exec("preview_order", {});

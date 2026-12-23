@@ -6,7 +6,7 @@ import { buildApp } from "../src/http/app.js";
 import { getHistory, runTurn, type GenieDeps, type GenieEvent } from "../src/agent/genie.js";
 import type { LlmClient, Role, StepResult, ToolDef, UsageEntry } from "../src/agent/llm.js";
 import { conversations, orders, restaurants } from "../src/db/schema.js";
-import { mutateCart } from "../src/services/cart.js";
+import { mutateCart, viewCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
 import { getProfile, updateProfile } from "../src/services/profile.js";
 import { updatePreferences } from "../src/services/preferences.js";
@@ -471,5 +471,33 @@ describe("profile: the delivery label follows the city", () => {
     expect((await updateProfile(ctxRef, u.userId, { address_line: "12 Marine Drive" })).addressLine).toBe("12 Marine Drive");
     expect((await updateProfile(ctxRef, u.userId, { diet: "veg" })).addressLine).toBe("12 Marine Drive");
     expect((await updateProfile(ctxRef, u.userId, { city: "Pune", address_line: "12 Marine Drive" })).addressLine).toBe("Pune city centre (default delivery point)");
+  });
+});
+
+describe("Genie: a pick from another restaurant asks before replacing the cart", () => {
+  it("changes nothing until yes, keeps the cart on no, and replaces it on yes", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", { constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: "अंडा बिरयानी" } });
+    const listed = await turn(u.userId, { message: "मुझे रात में अंडा बिरयानी खाना है" });
+    const ids = listed.ev("choices")[0]!.dish_ids;
+    const other = await findDish(ctxRef, (d, r) => r.isOpen && d.vegType === "veg" && !ids.includes(d.id) && !listed.text.includes(r.name), "Mumbai");
+    await mutateCart(ctxRef, u.userId, { kind: "add", dishId: other.id, qty: 1 });
+    const cartIds = async () => (await viewCart(ctxRef.db, u.userId)).items.map((i) => i.dish_id);
+
+    const say = async (message: string) => { fresh(); llm.forbid = true; return turn(u.userId, { conversationId: listed.conv, message }); };
+    const asked = await say("तीसरा");
+    expect(asked.text).toMatch(/कार्ट खाली करके/);
+    expect(await cartIds()).toEqual([other.id]);
+    expect((await say("नहीं")).text).toMatch(/वैसा ही/);
+    expect(await cartIds()).toEqual([other.id]);
+
+    fresh(); llm.router = () => route("order", { constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: "egg biryani" } });
+    await turn(u.userId, { conversationId: listed.conv, message: "अंडा बिरयानी" });
+    await say("3");
+    const done = await say("हाँ");
+    expect(await cartIds()).toEqual([ids[2]]);
+    expect(done.ev("preview")).toHaveLength(1);
+    expect(await orderCount(u.userId)).toBe(0);
   });
 });

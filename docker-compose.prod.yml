@@ -1,0 +1,66 @@
+# Production on ONE small VM: Postgres + API + web + Caddy (automatic HTTPS).
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Needs a .env next to this file (see DEPLOY.md): DOMAIN, POSTGRES_PASSWORD and, for Genie chat, the four LLM keys.
+# Everything is served from ONE address, https://$DOMAIN : the website, /api/*, and the MCP endpoint at /mcp.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: twiggy
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://twiggy:${POSTGRES_PASSWORD}@db:5432/twiggy
+      PORT: "3001"
+      PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+      WEB_ORIGIN: https://${DOMAIN}
+      SIM_SPEED: ${SIM_SPEED:-30}
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_ORIGIN: http://api:3001
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

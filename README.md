@@ -2,7 +2,7 @@
 
 MCP-powered, agentic food ordering for Indian cities. **Status: local commerce, MCP, web and agent implemented. Public deployment and the current agent release gate remain open.** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
 
-> Deploying? See [DEPLOY.md](DEPLOY.md) (Render + Neon, about 30 minutes, uses `render.yaml`).
+> Deploying? See [DEPLOY.md](DEPLOY.md) (one small server with Docker and automatic HTTPS, about 30 minutes).
 
 ## Release evidence
 

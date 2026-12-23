@@ -1,0 +1,19 @@
+# Caddy obtains and renews the HTTPS certificate for {$DOMAIN} by itself (ports 80 and 443 must be reachable).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# MCP endpoint and ops pages go straight to the API; flush_interval -1 keeps streaming responses unbuffered.
+	@api path /mcp /mcp/* /ready /health /openapi.json
+	handle @api {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+
+	# Everything else is the website; its /api/* calls are proxied to the API by Next.js.
+	handle {
+		reverse_proxy web:3000 {
+			flush_interval -1
+		}
+	}
+}

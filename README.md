@@ -9,17 +9,20 @@ MCP-powered, agentic food ordering for Indian cities. **Status: commerce, MCP, w
 | Web app | https://twiggy-genie-indol-three.vercel.app |
 | MCP endpoint (Streamable HTTP, bearer token) | https://twiggy-api-7oay.onrender.com/mcp |
 | Test token | `POST https://twiggy-api-7oay.onrender.com/api/eval/token` |
-| Health | https://twiggy-api-7oay.onrender.com/ready |
+| Health | https://twiggy-api-7oay.onrender.com/health |
 
+Try the MCP server in two steps (the token is a fresh isolated test user each time):
 ```bash
-curl -s -X POST https://twiggy-api-7oay.onrender.com/api/eval/token -H 'content-type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# then call https://twiggy-api-7oay.onrender.com/mcp with  Authorization: Bearer <token>
+TOKEN=$(curl -s -X POST https://twiggy-api-7oay.onrender.com/api/eval/token -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+npx @modelcontextprotocol/inspector --cli https://twiggy-api-7oay.onrender.com/mcp --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/list
 ```
+In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable HTTP) and the header `Authorization: Bearer <token>`. The word `Bearer` is required.
 
-> **Free hosting:** the services sleep after about 15 minutes idle, so the first request after a pause can take about a minute. Retry once. Delivery and payment are simulated; no real food is ordered.
+> **Hosting note:** free tiers. The API is pinged every 5 minutes to stay awake, but the host may restart it at any time; if a first request is slow or fails, wait about a minute and retry. Visitor accounts and their data are deleted automatically 7 days after creation (the restaurant and dish catalogue is never touched). Delivery and payment are simulated; no real food is ordered.
 
-> Deploying? See [DEPLOY.md](DEPLOY.md) (Render + Neon, or one small server with Docker; about 30 minutes).
+> Deploying your own copy? See [DEPLOY.md](DEPLOY.md).
 
 ## Release evidence
 
@@ -35,12 +38,12 @@ pnpm test                           # core + API + MCP integration tests
 
 ## Web app
 ```powershell
-pnpm --filter @twiggy/api start      # API on :3001 (set SIM_SPEED=30 to watch a full order lifecycle in ~2 minutes)
+pnpm --filter @twiggy/api start      # API on :3001 (SIM_SPEED=30 shows a full order lifecycle in ~2 minutes locally; keep the default 1 if you want time to cancel)
 pnpm --filter @twiggy/web dev        # UI on http://localhost:3000 (proxies /api/* to the API)
 ```
 Pages: `/` discovery · `/r/<id>` menu · `/checkout` · `/orders` · `/orders/<id>` live tracking · `/profile` · `/genie` (chat; needs the LLM keys in `.env`) · `/g/<token>` + `/groups/<id>` group orders · `/dev/evals` (real eval artifacts). Demo platform: delivery and payment are simulated.
 
-## Get a test token (required contract)
+## Get a test token (required contract; local server shown, use the live URL above for the deployed one)
 ```bash
 curl -s -X POST http://localhost:3001/api/eval/token -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'

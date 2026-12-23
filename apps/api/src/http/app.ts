@@ -20,7 +20,7 @@ import { eventsSince, getOrder } from "../services/orders.js";
 import { getProfile, publicProfile, updateProfile } from "../services/profile.js";
 import { PreferencePatch, getPreferences, resetPreferences, updatePreferences } from "../services/preferences.js";
 import { loadEvalArtifact } from "./evals-route.js";
-import { activeGroup, shareCart, cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
+import { activeGroup, shareCart, cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, groupMenu, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
 import { mealMenu, openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
 import { buildOpenApi, toOpenApiPath } from "./openapi.js";
@@ -241,6 +241,7 @@ export async function buildApp(o: AppOptions) {
   app.get("/api/groups/join/:token", async (req) => previewJoin(ctx, await authenticate(req, { allowCookie: true }), token(req)));
   app.post("/api/groups/join/:token", async (req) => joinGroup(ctx, await authenticate(req, { allowCookie: true }), token(req)));
   app.get("/api/groups/:id", async (req) => getGroup(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
+  app.get("/api/groups/:id/menu", async (req) => groupMenu(ctx, await authenticate(req, { allowCookie: true }), gid(req)));
   app.put("/api/groups/:id/items", async (req) => {
     const uid = await authenticate(req, { allowCookie: true });
     const b = z.object({ dish_id: z.string().regex(/^D\d{4}$/), quantity: z.number().int() }).strict().parse(req.body ?? {});

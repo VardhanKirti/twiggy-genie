@@ -74,3 +74,26 @@ test("the menu shows what is in the cart and can take it back off, shared or not
   await remove();
   await expect(page.getByText("1 in cart")).toHaveCount(0);
 });
+
+test("a group menu with nothing for a friend says why instead of showing an empty list", async ({ page, context, browser }) => {
+  await signUp(context, { diet: "nonveg", allergens: [], budget: 100000 });
+  const [a] = await twoPlaces(context);
+  await page.goto(`/r/${a.id}`);
+  await page.getByRole("button", { name: "Order together" }).click();
+  await expect(page).toHaveURL(/\/groups\/grp_/);
+  const link = await page.getByRole("textbox", { name: /invite link/i }).inputValue();
+
+  const other = await browser.newContext();
+  await signUp(other, { diet: "jain", allergens: ["dairy", "tree_nut", "peanut", "gluten", "soy", "sesame"] });
+  const friend = await other.newPage();
+  await friend.goto(link);
+  await friend.getByRole("button", { name: /Join/ }).click();
+  await expect(friend.getByRole("heading", { name: "Pick your dishes" })).toBeVisible();
+  const rows = friend.getByRole("region", { name: "Pick your dishes" }).getByRole("listitem");
+  await expect(rows.first()).toBeVisible();
+  const addable = await friend.getByRole("button", { name: /^More / }).count();
+  expect(addable).toBeLessThan(await rows.count());
+  if (addable === 0) await expect(friend.getByText("Nothing on this menu can be added for this group")).toBeVisible();
+  await expect(rows.last()).toContainText(/Not |Contains|Closed|safe/i);
+  await other.close();
+});

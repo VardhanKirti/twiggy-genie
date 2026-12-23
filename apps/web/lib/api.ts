@@ -50,6 +50,7 @@ export interface Profile {
 export interface Eta { minutes: number; prepMinutes: number; travelMinutes: number; distanceKm: number; simulated: true }
 export interface Dish { dish_id: string; name: string; price_inr: number; veg_type: "veg" | "egg" | "nonveg"; jain_friendly: boolean; spice_level: number; allergens: string[]; prep_minutes: number; rating: number; eta_minutes: number | null }
 export interface MenuDish extends Dish { orderable: boolean; blocked_by: string[] }
+export interface GroupMenu { menu: (MenuDish & { safe_for_group: boolean })[] }
 export interface Menu { restaurant: { restaurant_id: string; name: string; cuisine: string; city: string; rating: number; price_band: number; is_open: boolean; open_hours: string }; menu: MenuDish[] }
 export interface CatalogRestaurant { restaurant_id: string; name: string; city: string; cuisine: string; rating: number; price_band: number; is_open: boolean; description: string; description_flagged: boolean }
 export interface SearchResult {

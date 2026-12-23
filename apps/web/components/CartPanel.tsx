@@ -58,11 +58,11 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
               </div>
               <div className="shrink-0">
                 <div className="inline-flex items-center rounded-lg border border-line bg-paper">
-                  <button type="button" aria-label={`Decrease ${i.name}`} className="grid h-11 w-9 place-items-center rounded-l-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
+                  <button type="button" aria-label={`Decrease ${i.name}`} className="grid size-11 place-items-center rounded-l-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
                     onClick={() => act(i.quantity <= 1 ? "remove_from_cart" : "update_cart_item", i.quantity <= 1 ? { dish_id: i.dish_id } : { dish_id: i.dish_id, quantity: i.quantity - 1 })}>
                     {i.quantity <= 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}</button>
                   <span className="min-w-5 text-center text-sm font-bold" aria-live="polite">{i.quantity}</span>
-                  <button type="button" aria-label={`Increase ${i.name}`} className="grid h-11 w-9 place-items-center rounded-r-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
+                  <button type="button" aria-label={`Increase ${i.name}`} className="grid size-11 place-items-center rounded-r-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
                     onClick={() => act("update_cart_item", { dish_id: i.dish_id, quantity: i.quantity + 1 })}><Plus className="size-4" aria-hidden /></button>
                 </div>
               </div>

@@ -5,7 +5,7 @@ import { sha256 } from "../src/lib/ids.js";
 import { updateProfile } from "../src/services/profile.js";
 import { mutateCart, viewCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
-import { activeGroup, mutateShared, shareCart, cancelGroup, createGroup, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked, MAX_MEMBERS } from "../src/services/groups.js";
+import { activeGroup, groupMenu, mutateShared, shareCart, cancelGroup, createGroup, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked, MAX_MEMBERS } from "../src/services/groups.js";
 import { evalUser, harness } from "./helpers.js";
 
 const code = async (p: Promise<unknown>) => p.then(() => "OK", (e) => (e as { code?: string }).code ?? "ERR");
@@ -356,5 +356,24 @@ describe("backing out of the shared checkout", () => {
     await mutateShared(ctx, h.userId, { kind: "add", dishId: b.id, qty: 1 });
     expect((await activeGroup(ctx, h.userId)).group!.status).toBe("open");
     expect((await previewOrder(ctx, h.userId)).items).toHaveLength(2);
+  });
+});
+
+describe("the group's menu", () => {
+  it("lists every dish and says which can be added, without saying whose rules block it", async () => {
+    const { ctx, r, a, nonveg, peanut } = await fixture();
+    const h = await host(ctx, { allergens: ["peanut"] }); const friend = await host(ctx, { diet: "veg" }); const stranger = await host(ctx);
+    const g = await createGroup(ctx, h.userId, r.id); await joinGroup(ctx, friend.userId, g.join_token);
+    const size = (await ctx.db.select().from(dishes).where(eq(dishes.restaurantId, r.id))).length;
+    const seen = (await groupMenu(ctx, friend.userId, g.group_id)).menu;
+    expect(seen).toHaveLength(size);
+    const of = (id: string) => seen.find((d) => d.dish_id === id)!;
+    expect(of(a.id).safe_for_group).toBe(true);
+    expect([of(nonveg.id).orderable, of(nonveg.id).safe_for_group]).toEqual([false, false]);
+    // the host's allergy: fine for the friend, not for the group, and no reason is given
+    expect([of(peanut.id).orderable, of(peanut.id).safe_for_group, of(peanut.id).blocked_by]).toEqual([true, false, []]);
+    // every dish the menu offers can really be added, and every other one is really refused
+    for (const d of seen) expect(await code(setItem(ctx, friend.userId, g.group_id, d.dish_id, 1))).toBe(d.safe_for_group ? "OK" : "GROUP_CONFLICT");
+    expect(await code(groupMenu(ctx, stranger.userId, g.group_id))).toBe("NOT_FOUND");
   });
 });

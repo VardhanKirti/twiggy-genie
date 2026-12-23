@@ -1,19 +1,20 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, LogOut, Trash2, Unlock, UserMinus, Users } from "lucide-react";
+import { Ban, Lock, LogOut, Trash2, Unlock, UserMinus, Users } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import InviteLink from "@/components/InviteLink";
 import { Button, DietMark, Empty, Modal, Notice, Skeleton } from "@/components/ui";
-import { api, type GroupView, type Menu } from "@/lib/api";
+import { api, type GroupMenu, type GroupView } from "@/lib/api";
 import { qk, useGroupLive, useMe } from "@/lib/hooks";
-import { cn, inr } from "@/lib/format";
+import { BLOCK_LABEL, cn, inr } from "@/lib/format";
 
 export default function GroupPage() {
   const { id } = useParams<{ id: string }>(); const router = useRouter(); const qc = useQueryClient(); const me = useMe();
   const g = useQuery({ queryKey: qk.group(id), enabled: !!me.data, retry: false, refetchInterval: 15_000, queryFn: () => api.get<GroupView>(`/api/groups/${id}`) });
-  const menu = useQuery({ queryKey: ["group-menu", g.data?.restaurant.restaurant_id], enabled: !!g.data, queryFn: () => api.tool<Menu>("get_menu", { restaurant_id: g.data!.restaurant.restaurant_id }) });
+  // Keyed by who is in the group: a new member's diet or allergens can change what is safe for everyone.
+  const menu = useQuery({ queryKey: ["group-menu", id, me.data?.user_id, g.data?.members.length], enabled: !!g.data, refetchInterval: 15_000, queryFn: () => api.get<GroupMenu>(`/api/groups/${id}/menu`) });
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   useGroupLive(me.data ? id : undefined);
@@ -28,7 +29,10 @@ export default function GroupPage() {
   if (g.isError || !g.data) return <Empty icon={<Users />} title="Group not found" action={<Link href="/"><Button variant="secondary">Back home</Button></Link>}>It may have been cancelled, or you are not a member.</Empty>;
   const d = g.data; const editable = d.status === "open"; const mine = d.members.find((m) => m.is_you)!; const myQty = new Map(mine.items.map((i) => [i.dish_id, i.quantity]));
   const err = (act.error ?? finalize.error ?? leave.error) as Error | null;
-  const dishes = (menu.data?.menu ?? []).filter((x) => x.orderable);
+  // Every dish is listed, the ones you can add first, so an unavailable menu explains itself instead of looking empty.
+  const all = menu.data?.menu ?? [];
+  const dishes = [...all].sort((a, b) => Number(b.safe_for_group) - Number(a.safe_for_group));
+  const none = all.length > 0 && !all.some((x) => x.safe_for_group);
 
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_22rem]">
@@ -51,17 +55,22 @@ export default function GroupPage() {
         <section aria-labelledby="pick-h">
           <h2 id="pick-h" className="text-xl font-bold">Pick your dishes</h2>
           {!editable && <Notice tone="warn" className="mt-2" title={`Ordering is ${d.status === "locked" ? "paused by the host" : d.status}`} />}
-          {menu.isLoading ? <Skeleton className="mt-3 h-40" /> : (
+          {none && <Notice tone="warn" className="mt-2" title="Nothing on this menu can be added for this group">Each dish below says why. {!d.is_host ? "Ask the host to pick another restaurant, or order separately." : d.members.length > 1 ? "Start a group at another restaurant, or remove the member it doesn't suit." : "Start a group at another restaurant."}</Notice>}
+          {menu.isError && !menu.data ? (
+            <Notice tone="error" className="mt-2" title="The menu didn't load">{(menu.error as Error).message} <button type="button" onClick={() => void menu.refetch()} className="font-semibold underline">Try again</button></Notice>
+          ) : !menu.data ? <Skeleton className="mt-3 h-40" /> : (
             <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-paper">
               {dishes.map((x) => { const q = myQty.get(x.dish_id) ?? 0; return (
                 <li key={x.dish_id} className="flex items-center gap-3 p-3">
                   <span className="flex w-14 shrink-0 items-center"><DietMark type={x.veg_type} jain={x.jain_friendly} /></span>
                   <div className="min-w-0 flex-1"><p className="truncate font-semibold">{x.name}</p><p className="text-sm text-muted">{inr(x.price_inr)} · {x.rating.toFixed(1)}★</p></div>
-                  <div className="inline-flex items-center rounded-xl border border-line">
+                  {!x.safe_for_group && q === 0 ? (
+                    <p className="flex max-w-[45%] items-center gap-1.5 rounded-xl bg-chili-soft px-3 py-2 text-sm font-semibold text-ink"><Ban className="size-4 shrink-0 text-chili" aria-hidden />{x.orderable ? "Not safe for everyone here" : x.blocked_by.map((b) => BLOCK_LABEL[b] ?? b).join(" · ")}</p>
+                  ) : <div className="inline-flex items-center rounded-xl border border-line">
                     <button type="button" aria-label={`Fewer ${x.name}`} disabled={!editable || q === 0 || act.isPending} onClick={() => setQty(x.dish_id, q - 1)} className="grid size-11 place-items-center rounded-l-xl hover:bg-sage/70 disabled:opacity-40">−</button>
                     <span className="min-w-8 text-center text-sm font-bold" aria-label={`${q} selected`}>{q}</span>
                     <button type="button" aria-label={`More ${x.name}`} disabled={!editable || q >= 25 || act.isPending} onClick={() => setQty(x.dish_id, q + 1)} className="grid size-11 place-items-center rounded-r-xl hover:bg-sage/70 disabled:opacity-40">+</button>
-                  </div>
+                  </div>}
                 </li>); })}
             </ul>
           )}

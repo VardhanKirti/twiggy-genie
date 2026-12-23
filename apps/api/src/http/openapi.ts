@@ -47,6 +47,7 @@ const ROUTES: Route[] = [
   { m: "get", p: "/api/groups/join/{token}", tag: "Groups", sum: "Preview a group before joining (reveals no host profile)", auth: "session" },
   { m: "post", p: "/api/groups/join/{token}", tag: "Groups", sum: "Join a group", auth: "session" },
   { m: "get", p: "/api/groups/{id}", tag: "Groups", sum: "Group board (members only; others get 404)", auth: "session" },
+  { m: "get", p: "/api/groups/{id}/menu", tag: "Groups", sum: "The group's menu: your own blocks, and whether each dish is safe for every member", auth: "session" },
   { m: "put", p: "/api/groups/{id}/items", tag: "Groups", sum: "Set your quantity for a dish (must be safe for every member)", auth: "session", body: obj({ dish_id: { type: "string" }, quantity: { type: "integer", minimum: 0, maximum: 25 } }, ["dish_id", "quantity"]) },
   { m: "post", p: "/api/groups/{id}/lock", tag: "Groups", sum: "Host: pause ordering", auth: "session" },
   { m: "post", p: "/api/groups/{id}/unlock", tag: "Groups", sum: "Host: resume ordering", auth: "session" },

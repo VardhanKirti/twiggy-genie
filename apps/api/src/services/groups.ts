@@ -7,7 +7,7 @@ import { AppError } from "../lib/errors.js";
 import { newId, randomToken, sha256 } from "../lib/ids.js";
 import { mutateCart, viewCart, type CartOp } from "./cart.js";
 import type { Tx } from "./checkout.js";
-import { toPolicyDish, toPolicyRestaurant } from "./catalog.js";
+import { getMenu, toPolicyDish, toPolicyRestaurant } from "./catalog.js";
 import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
 
 /**
@@ -215,6 +215,20 @@ export async function setItem(ctx: Ctx, userId: string, groupId: string, dishId:
     await ctx.db.insert(groupItems).values({ groupId, userId, dishId, quantity }).onConflictDoUpdate({ target: [groupItems.groupId, groupItems.userId, groupItems.dishId], set: { quantity } });
     return getGroup(ctx, userId, groupId);
   });
+}
+
+/**
+ * The group's menu as a member sees it. Every dish is listed: `blocked_by` is this member's own reason, and
+ * `safe_for_group` is false when any other member's rules exclude it (never says whose, or why).
+ */
+export async function groupMenu(ctx: Ctx, userId: string, groupId: string) {
+  const g = await asMember(ctx, userId, groupId);
+  const mine = await getMenu(ctx.db, userId, g.restaurantId);
+  const [r] = await ctx.db.select().from(restaurants).where(eq(restaurants.id, g.restaurantId));
+  const rows = new Map((await ctx.db.select().from(dishes).where(eq(dishes.restaurantId, g.restaurantId))).map((d) => [d.id, toPolicyDish(d)]));
+  const others: ReturnType<typeof constraintsFor>[] = [];
+  for (const u of await memberIds(ctx.db, groupId)) if (u !== userId) others.push(constraintsFor(await getProfile(ctx.db, u)));
+  return { ...mine, menu: mine.menu.map((d) => ({ ...d, safe_for_group: d.orderable && others.every((c) => evaluateDish(c, rows.get(d.dish_id)!, toPolicyRestaurant(r!)).length === 0) })) };
 }
 
 export async function getGroup(ctx: Ctx, userId: string, groupId: string) {

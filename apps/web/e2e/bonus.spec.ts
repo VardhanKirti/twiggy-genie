@@ -65,10 +65,10 @@ test.describe("group ordering", () => {
 
     // host sees the guest's choice live (polling) and cannot add a non-veg dish: unsafe for the guest
     await expect(page.getByRole("complementary", { name: "Group summary" }).getByText(/× /).first()).toBeVisible({ timeout: 15_000 });
-    await page.locator("li", { has: page.locator('svg[aria-label="Non-vegetarian"]') }).first().getByRole("button", { name: /^More / }).click();
-    const alert = page.locator("[role=alert]", { hasText: "isn't safe for everyone" });
-    await expect(alert).toBeVisible();
-    await expect(alert).not.toContainText(/peanut|allerg|vegetarian/i); // never reveals whose rule blocked it
+    const unsafe = page.locator("li", { has: page.locator('svg[aria-label="Non-vegetarian"]') }).first();
+    await expect(unsafe).toContainText("Not safe for everyone here", { timeout: 20_000 });
+    await expect(unsafe.getByRole("button", { name: /^More / })).toHaveCount(0);
+    await expect(unsafe.locator("p").last()).not.toContainText(/peanut|allerg|vegetarian/i); // never reveals whose rule blocked it
 
     // host adds a safe dish, then finalizes → normal checkout → place
     await page.locator("li", { has: page.locator('svg[aria-label="Vegetarian"], svg[aria-label="Vegetarian, Jain-friendly"]') }).first().getByRole("button", { name: /^More / }).click();

@@ -1,12 +1,12 @@
 import { eq, inArray, and, isNull } from "drizzle-orm";
-import { estimateEta, evaluateCart, type CartLineInput, type Violation } from "@twiggy/core";
+import { estimateEta, evaluateCart, stricterDiet, type RequestConstraints, type CartLineInput, type Violation } from "@twiggy/core";
 import type { Db } from "../db/client.js";
 import { cartItems, carts, confirmations, dishes, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError, type ErrorCode } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { suggestAlternatives, toPolicyDish, toPolicyRestaurant, type DishRow, type RestaurantRow } from "./catalog.js";
-import { constraintsFor, getProfile } from "./profile.js";
+import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -53,7 +53,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
   const profile = await getProfile(db as Db, userId);
   const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
   const lines = cart ? await loadLines(db, cart.id) : [];
-  const cons = constraintsFor(profile, cart?.maxTotalPaise ? { maxTotalPaise: cart.maxTotalPaise } : {});
+  const cons = constraintsFor(profile, { ...cart?.requestSafety, maxTotalPaise: cart?.maxTotalPaise ?? undefined });
   const ev = evaluateCart(cons, toPolicyLines(lines));
   const eta = lines.length
     ? estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: lines[0]!.restaurant.lat, lng: lines[0]!.restaurant.lng }, { lat: profile.lat, lng: profile.lng })
@@ -77,10 +77,21 @@ export async function viewCart(db: Db | Tx, userId: string) {
 }
 
 /** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
-export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: { maxTotalPaise?: number } = {}) {
-  const profile = await getProfile(ctx.db, userId);
+export function tightenRequest(previous: RequestConstraints, next: RequestConstraints): RequestConstraints {
+  return {
+    diet: stricterDiet(previous.diet ?? "nonveg", next.diet ?? "nonveg"),
+    extraAllergens: [...new Set([...(previous.extraAllergens ?? []), ...(next.extraAllergens ?? [])])],
+  };
+}
+
+export function hardCap(existing: number | null, requested?: number) {
+  return existing === null ? requested ?? null : Math.min(existing, requested ?? existing);
+}
+
+export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: RequestConstraints = {}) {
   try {
     await ctx.db.transaction(async (tx) => {
+      const profile = await lockedProfile(tx, userId);
       const cart = await ensureCart(tx, userId);
       const current = new Map((await tx.select().from(cartItems).where(eq(cartItems.cartId, cart.id))).map((i) => [i.dishId, i.quantity]));
 
@@ -105,13 +116,14 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: { m
         case "clear": current.clear(); break;
       }
 
-      const cap = opts.maxTotalPaise ?? cart.maxTotalPaise ?? undefined;
+      const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise) ?? undefined;
+      const safety = tightenRequest(cart.requestSafety, opts);
       if (op.kind !== "remove" && op.kind !== "clear" && current.size) {
         const ds = await tx.select().from(dishes).where(inArray(dishes.id, [...current.keys()]));
         const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
         const rMap = new Map(rs.map((r) => [r.id, r]));
         const lines: CartLineInput[] = ds.map((d) => ({ dish: toPolicyDish(d), restaurant: toPolicyRestaurant(rMap.get(d.restaurantId)!), quantity: current.get(d.id)! }));
-        const ev = evaluateCart(constraintsFor(profile, cap ? { maxTotalPaise: cap } : {}), lines);
+        const ev = evaluateCart(constraintsFor(profile, { ...safety, maxTotalPaise: cap }), lines);
         if (!ev.ok) throw violationsToError(ev.violations);
       }
 
@@ -121,7 +133,7 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: { m
       const restaurantId = first ? (await tx.select({ r: dishes.restaurantId }).from(dishes).where(eq(dishes.id, first)).limit(1))[0]!.r : null;
       await tx.update(carts).set({
         restaurantId, version: cart.version + 1, updatedAt: ctx.now(),
-        maxTotalPaise: current.size ? (cap ?? null) : null,
+        groupId: null, requestSafety: current.size ? safety : {}, maxTotalPaise: current.size ? (cap ?? null) : null,
       }).where(eq(carts.id, cart.id));
       // Any cart change invalidates outstanding confirmations.
       await tx.update(confirmations).set({ supersededAt: ctx.now() })
@@ -131,7 +143,9 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: { m
     // Alternatives are computed AFTER rollback (never inside the transaction).
     if (e instanceof AppError && (op.kind === "add" || op.kind === "replace") && ["ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "BUDGET_EXCEEDED"].includes(e.code)) {
       const target = op.kind === "add" ? op.dishId : op.newDishId;
-      throw new AppError(e.code, e.message, { ...e.details, rejected_dish_id: target, safe_alternatives: await suggestAlternatives(ctx.db, userId, target) });
+      const [cart] = await ctx.db.select().from(carts).where(eq(carts.userId, userId));
+      const request = tightenRequest(cart?.requestSafety ?? {}, opts);
+      throw new AppError(e.code, e.message, { ...e.details, rejected_dish_id: target, safe_alternatives: await suggestAlternatives(ctx.db, userId, target, 3, request) });
     }
     throw e;
   }

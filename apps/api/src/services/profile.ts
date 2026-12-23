@@ -15,6 +15,12 @@ export async function getProfile(db: Db, userId: string): Promise<ProfileRow> {
   return p;
 }
 
+export async function lockedProfile(db: Db, userId: string): Promise<ProfileRow> {
+  const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
+  if (!profile) throw new AppError("NOT_FOUND", "Profile not found.", {}, 404);
+  return profile;
+}
+
 export function constraintsFor(p: ProfileRow, req: RequestConstraints = {}): EffectiveConstraints {
   return mergeConstraints(
     { diet: p.diet as never, allergens: p.allergens, city: p.city, defaultBudgetPaise: p.defaultBudgetPaise }, req,
@@ -31,22 +37,24 @@ export function publicProfile(p: ProfileRow) {
 }
 
 export async function updateProfile(ctx: Ctx, userId: string, patch: { [K in keyof ProfileInput]?: ProfileInput[K] | undefined }): Promise<ProfileRow> {
-  const cur = await getProfile(ctx.db, userId);
-  const city = patch.city ?? cur.city;
-  const cityChanged = patch.city !== undefined && patch.city !== cur.city;
-  const addr = resolveAddress({
-    city: city as never,
-    ...(patch.lat !== undefined ? { lat: patch.lat } : cityChanged ? {} : { lat: cur.lat }),
-    ...(patch.lng !== undefined ? { lng: patch.lng } : cityChanged ? {} : { lng: cur.lng }),
-    ...(patch.address_line !== undefined ? { address_line: patch.address_line } : cityChanged ? {} : { address_line: cur.addressLine }),
+  return ctx.db.transaction(async (tx) => {
+    const cur = await lockedProfile(tx, userId);
+    const city = patch.city ?? cur.city;
+    const cityChanged = patch.city !== undefined && patch.city !== cur.city;
+    const addr = resolveAddress({
+      city: city as never,
+      ...(patch.lat !== undefined ? { lat: patch.lat } : cityChanged ? {} : { lat: cur.lat }),
+      ...(patch.lng !== undefined ? { lng: patch.lng } : cityChanged ? {} : { lng: cur.lng }),
+      ...(patch.address_line !== undefined ? { address_line: patch.address_line } : cityChanged ? {} : { address_line: cur.addressLine }),
+    });
+    const [row] = await tx.update(profiles).set({
+      diet: patch.diet ?? cur.diet,
+      allergens: patch.allergens ? [...new Set(patch.allergens.map((s) => s.trim().toLowerCase()))] : cur.allergens,
+      city, addressLine: addr.addressLine, lat: addr.lat, lng: addr.lng,
+      defaultBudgetPaise: patch.default_budget === undefined ? cur.defaultBudgetPaise
+        : patch.default_budget === null ? null : rupeesToPaise(patch.default_budget),
+      updatedAt: ctx.now(),
+    }).where(eq(profiles.userId, userId)).returning();
+    return row!;
   });
-  const [row] = await ctx.db.update(profiles).set({
-    diet: patch.diet ?? cur.diet,
-    allergens: patch.allergens ? [...new Set(patch.allergens.map((s) => s.trim().toLowerCase()))] : cur.allergens,
-    city, addressLine: addr.addressLine, lat: addr.lat, lng: addr.lng,
-    defaultBudgetPaise: patch.default_budget === undefined ? cur.defaultBudgetPaise
-      : patch.default_budget === null ? null : rupeesToPaise(patch.default_budget),
-    updatedAt: ctx.now(),
-  }).where(eq(profiles.userId, userId)).returning();
-  return row!;
 }

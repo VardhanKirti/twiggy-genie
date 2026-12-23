@@ -60,6 +60,8 @@ export function mergeConstraints(p: ProfileConstraints, r: RequestConstraints = 
 export function evaluateDish(c: EffectiveConstraints, dish: PolicyDish, restaurant: PolicyRestaurant): Violation[] {
   const v: Violation[] = [];
   const id = dish.id;
+  if (c.unknownAllergens.length)
+    v.push({ code: "METADATA_INVALID", dishId: id, message: "Catalogue cannot verify an allergen you listed." });
   if (dish.restaurantId !== restaurant.id)
     v.push({ code: "DISH_RESTAURANT_MISMATCH", dishId: id, message: "Dish does not belong to this restaurant." });
   if (!restaurant.isOpen)

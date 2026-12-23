@@ -11,7 +11,7 @@ import { qk, useMe } from "@/lib/hooks";
 
 const CONV_KEY = "tg.genie.conversation";
 const FRIENDLY: Record<string, string> = {
-  LLM_UNAVAILABLE: "Genie's language model is unavailable right now. Nothing was changed. You can still browse and order from the menus.",
+  LLM_UNAVAILABLE: "Genie's language model is unavailable right now. Check your cart and order history before retrying. You can still browse and order from the menus.",
   RATE_LIMITED: "You're sending messages a little fast. Wait a moment and try again.",
 };
 let seq = 0; const uid = () => `m${Date.now().toString(36)}${seq++}`;

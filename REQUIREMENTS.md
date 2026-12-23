@@ -1,6 +1,6 @@
 # Twiggy Genie — Requirements Traceability Matrix & Decisions
 
-Status below is kept in step with the evidence-based ledger in section G (the ledger is authoritative when they differ).
+The latest commerce, PostgreSQL and browser verification is recorded in [HARDENING.md](HARDENING.md). The dated ledger below preserves earlier measurements.
 Status legend: ☐ not started · ◐ in progress · ☑ done **with evidence** (test/eval link filled in only when it exists).
 No row is marked ☑ without executed evidence. Source of truth precedence: `ENGINEERING BLUEPRINT.docx` > dataset README > `AGENTS.md`.
 
@@ -17,9 +17,9 @@ No row is marked ☑ without executed evidence. Source of truth precedence: `ENG
 ## B. Mandatory M1–M6 (Blueprint)
 | Req | Requirement | Implementation | Acceptance | Status |
 |---|---|---|---|---|
-| M1 | Sign up/login; profile: address, diet, allergens, default budget; every cart/order owned by one user | Better Auth (email+password, httpOnly sessions) + `profiles`; all queries scoped by server-derived `userId` | cross-user cart/order/confirmation access tests → 0 leaks | ☑ |
+| M1 | Sign up/login; profile: address, diet, allergens, default budget; every cart/order owned by one user | Node.js scrypt password verification and opaque httpOnly sessions + `profiles`; all queries scoped by server-derived `userId` | cross-user cart/order/confirmation access tests → 0 leaks | ☑ |
 | M2 | Search filters (cuisine, veg, price, rating, **ETA = prep + distance travel**), menus, carts, lifecycle PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED by simulator; closed restaurants can't take orders | Drizzle domain services; haversine ETA; DB-backed simulator (leased jobs, restart-safe) | filter matrix tests; closed-restaurant rejected at add/preview/place; simulator restart test with fake clock | ☑ |
-| M3 | Typed I/O schemas, per-user auth, real client; `place_order` never succeeds without valid unexpired confirmation id | Confirmation = 192-bit random id, **hash stored**, bound to user+cart version+items+total+address+profile hash+TTL, consumed atomically in order txn | missing/expired/replayed/cross-user/stale/tampered → typed error; concurrency: 20 parallel place → exactly 1 order | ☑ (concurrency on PGlite; real Postgres not yet run) |
+| M3 | Typed I/O schemas, per-user auth, real client; `place_order` never succeeds without valid unexpired confirmation id | Confirmation = 192-bit random id, **hash stored**, bound to user+cart version+items+total+address+profile hash+TTL, consumed atomically in order txn | missing/expired/replayed/cross-user/stale/tampered → typed error; concurrency: 20 parallel place → exactly 1 order | ☑ (PGlite and native PostgreSQL 16 verification in HARDENING.md) |
 | M4 | Genie: NL ordering on same MCP tools; multi-turn (“make it two”, “swap paneer for something less spicy”); **one** clarifying question; cart preview + wait for “yes” | Vercel AI SDK + explicit state machine; Genie calls `/mcp` as a real MCP client | eval + Playwright flows | ◐ (task success below the 95% objective; see ledger) |
 | M5 | Guardrails in code: never add allergen dish, never break diet, ask again >₹2,000, ignore injected restaurant data | `policy` package (pure functions) invoked at add/preview/place for *every* entry point | exhaustive diet×allergen matrix; injection fixtures; `>2000` boundary (2000 ok, 2001 needs 2nd confirm) | ☑ |
 | M6 | Eval script: ≥25 (we run all **40**) intents e2e → task success, constraint violations, avg tool calls, latency, cost; results in README | `packages/evals`; asserts on **DB state + tool trace**, not prose | JSON + MD artifacts, commit hash, model, dataset version | ◐ (full post-fix re-run not done) |
@@ -54,18 +54,18 @@ Web app (Next.js) ──► Agent orchestrator (intent → discovery → cart/ch
 External assistants (Claude, Cursor…) enter at the MCP gateway. **There is no privileged internal path**: manual UI actions call the same domain services, which call the same policy.
 
 Proposed monorepo (pnpm workspaces): `packages/{domain,policy,db,mcp,agent,evals,shared}`, `apps/{api,web}`.
-Stack per AGENTS.md §4 (TypeScript strict, Fastify, Drizzle, Zod, MCP TS SDK, Vercel AI SDK, Better Auth, SSE, Pino, Vitest, Playwright).
+Stack per AGENTS.md §4 (TypeScript strict, Fastify, Drizzle, Zod, MCP TS SDK, Vercel AI SDK, opaque sessions, SSE, Pino, Vitest, Playwright).
 
 ## E. Differentiators (build order after mandatory gates)
 Constraint Passport · Verified Recommendation Engine (eligibility-filter → transparent ranking) · Order Safety Receipt · Explainable Agent Activity timeline · Adversarial Eval Dashboard (real artifacts only).
 
 ## F. Blocking inputs needed from the owner (cannot be invented)
-1. **LLM provider + API key** (Gemini / OpenRouter / Groq / Anthropic) — drives agent + eval cost numbers.
+1. **LLM provider + API key** (Groq / Gemini / OpenRouter / Kilo, all free tiers) — drives agent + eval cost numbers.
 2. **GitHub account/org** for the public repo (must be created after brief unlock) and **hosting accounts** (Neon, Vercel, Render/Fly) for deployment.
 3. Confirmation that deployment may happen on those accounts.
 
 ---
-## G. Progress ledger (evidence-based; updated 2026-12-21)
+## G. Historical progress ledger (superseded for hardening and database verification)
 Verified by executed tests (2026-12-22): `packages/core` 50 tests, `apps/api` 169 tests (real Postgres engine via PGlite, fake clock, official MCP SDK client over HTTP), plus the Playwright suite. Also exercised live: the server process, `curl`, and the **MCP Inspector CLI** (`tools/list` → 14 tools, `tools/call get_menu`).
 
 | Req | Status | Evidence / remaining |
@@ -96,5 +96,6 @@ Verified by executed tests (2026-12-22): `packages/core` 50 tests, `apps/api` 16
 | Docker Compose (spec s.4) | ◐ | `docker-compose.yml`, `apps/api/Dockerfile`, `apps/web/Dockerfile`: YAML parses. **Never built or run: Docker is not installed on the dev machine.** Treat as unverified until `docker compose up --build` has been run. |
 | Diagrams (spec s.25) | ☑ | Three Mermaid diagrams in README (system boundaries, ordering and confirmation flow, Genie orchestration). Not rendered locally; GitHub renders Mermaid. |
 | OpenTelemetry (spec s.22) | ◐ | Spans for every tool call (name, kind, channel, outcome, error code, correlation id) and each Genie turn, via `@opentelemetry/api`. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. `telemetry.test.ts` proves spans appear and that arguments, user ids and error text never do. The OTLP export path initialises but was **not verified against a real collector**. Token and cost attributes are not recorded on spans. |
-| Coverage (spec s.20: critical domain branches >= 90%) | ◐ | Measured with v8. `packages/core` (policy, allergens, diet, ETA, money): **100% statements and branches**. API domain layer (`src/services`, `agent/guards.ts`, `lib`): 92% statements, **84% branches**. So the 90% branch target is met for the policy core and **not** for the whole service layer (weakest: profile.ts 59%, preferences.ts 77%, orders.ts 81%, groups.ts 82%, lifecycle.ts 33%). Not yet enforced in CI. |
-| Dependency audit (spec s.22) | ☑* | `pnpm audit --prod`: no known vulnerabilities on 2026-12-22 (a point-in-time result; dev dependencies not audited; not yet in CI). |
+| Coverage (spec s.20: critical domain branches >= 90%) | ☑ | v8. `packages/core` (policy, allergens, diet, ETA, money): **100% statements and branches**. API domain layer (`src/services`, `agent/guards.ts`, `lib`): **95.8% statements, 90.1% branches** (was 84%; added `branches.test.ts`, `lifecycle.test.ts`). The margin over 90% is thin. Enforced in CI via `test:coverage` (a threshold failure was confirmed to exit non-zero). Agent orchestration (`genie.ts`) and HTTP routes are outside this number. |
+| Dependency audit (spec s.22) | ☑* | `pnpm audit --prod`: no known vulnerabilities on 2026-12-22 (a point-in-time result; dev dependencies not audited; CI runs `pnpm audit --prod --audit-level high`). |
+| Performance (spec s.20: non-LLM API p95 < 300 ms) | ☑* | `pnpm --filter @twiggy/api perf` (`scripts/perf.ts`, real HTTP, results in `apps/api/perf-results.json`). 180 requests per endpoint, 8 concurrent, in-process PGlite, 12-CPU Windows dev machine, no LLM. p95: health 13 ms, eval token 61, **search_restaurants 238**, get_menu 71, view_cart 51, add_to_cart+preview 237 (2 calls), add+preview+place+track 441 (4 calls, about 110 per call). All under 300 ms per request. **Caveats:** PGlite uses one connection, so concurrent requests queue; this is not Postgres, not production hardware and not a network hop. Re-measure on the deployed stack (`TEST_DATABASE_URL` is honoured). |

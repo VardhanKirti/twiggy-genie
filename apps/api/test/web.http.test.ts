@@ -60,6 +60,8 @@ describe("web session auth (M1)", () => {
     const cookie = cookieOf(await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody("a7@example.com") }));
     expect((await app.inject({ method: "PATCH", url: "/api/profile", headers: { cookie, ...write }, payload: { user_id: "usr_x" } })).statusCode).toBe(400);
     const up = await app.inject({ method: "PATCH", url: "/api/profile", headers: { cookie, ...write }, payload: { diet: "jain", allergens: ["Peanuts", "prawns"] } });
+    const address = await app.inject({ method: "PATCH", url: "/api/profile", headers: { cookie, ...write }, payload: { address_line: "Updated address" } });
+    expect(address.json().allergens_canonical).toEqual(up.json().allergens_canonical);
     expect(up.json()).toMatchObject({ diet: "jain", allergens_canonical: expect.arrayContaining(["peanut", "shellfish"]) });
   });
 });

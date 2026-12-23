@@ -2,7 +2,8 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { dishes, groupOrders, restaurants } from "../src/db/schema.js";
 import { sha256 } from "../src/lib/ids.js";
-import { viewCart } from "../src/services/cart.js";
+import { updateProfile } from "../src/services/profile.js";
+import { mutateCart, viewCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
 import { cancelGroup, createGroup, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked, MAX_MEMBERS } from "../src/services/groups.js";
 import { evalUser, harness } from "./helpers.js";
@@ -119,6 +120,71 @@ describe("group ordering: shared-meal safety", () => {
 });
 
 describe("group ordering: checkout authority", () => {
+  it("rolls back placement when a guest newly excludes an allergen", async () => {
+    const { ctx, r, peanut } = await fixture();
+    const owner = await host(ctx), guest = await host(ctx);
+    const group = await createGroup(ctx, owner.userId, r.id);
+    await joinGroup(ctx, guest.userId, group.join_token);
+    await setItem(ctx, owner.userId, group.group_id, peanut.id, 1);
+    await finalizeGroup(ctx, owner.userId, group.group_id);
+    const preview = await previewOrder(ctx, owner.userId);
+    await updateProfile(ctx, guest.userId, { allergens: ["peanut"] });
+    expect(await code(placeOrder(ctx, owner.userId, { confirmationId: preview.confirmation_id }))).toBe("GROUP_CONFLICT");
+    expect((await viewCart(ctx.db, owner.userId)).items).toHaveLength(1);
+    expect((await getGroup(ctx, owner.userId, group.group_id)).order_id).toBeNull();
+  });
+
+  it("allows a host to remove a guest and removes only that guest's lines", async () => {
+    const { ctx, r, a, b } = await fixture();
+    const owner = await host(ctx), guest = await host(ctx);
+    const g = await createGroup(ctx, owner.userId, r.id);
+    await joinGroup(ctx, guest.userId, g.join_token);
+    await setItem(ctx, owner.userId, g.group_id, a.id, 1);
+    await setItem(ctx, guest.userId, g.group_id, b.id, 2);
+    const group = await removeMember(ctx, owner.userId, g.group_id, guest.userId);
+    expect(group.total_inr).toBe(a.pricePaise / 100);
+    expect(group.members).toHaveLength(1);
+    expect(await code(getGroup(ctx, guest.userId, g.group_id))).toBe("NOT_FOUND");
+  });
+
+  it("rejects an expired group even during checkout", async () => {
+    const { ctx, clock, r, a } = await fixture();
+    const owner = await host(ctx);
+    const g = await createGroup(ctx, owner.userId, r.id);
+    await setItem(ctx, owner.userId, g.group_id, a.id, 1);
+    clock.t += 3 * 3600_000 - 1000;
+    await finalizeGroup(ctx, owner.userId, g.group_id);
+    const preview = await previewOrder(ctx, owner.userId);
+    clock.t += 1000;
+    expect(await code(placeOrder(ctx, owner.userId, { confirmationId: preview.confirmation_id }))).toBe("GROUP_CLOSED");
+    expect(await code(previewOrder(ctx, owner.userId))).toBe("GROUP_CLOSED");
+  });
+
+  it("rejects a cancelled group at preview and placement", async () => {
+    const { ctx, r, a } = await fixture();
+    const owner = await host(ctx);
+    const g = await createGroup(ctx, owner.userId, r.id);
+    await setItem(ctx, owner.userId, g.group_id, a.id, 1);
+    await finalizeGroup(ctx, owner.userId, g.group_id);
+    const preview = await previewOrder(ctx, owner.userId);
+    await cancelGroup(ctx, owner.userId, g.group_id);
+    expect(await code(previewOrder(ctx, owner.userId))).toBe("GROUP_CLOSED");
+    expect(await code(placeOrder(ctx, owner.userId, { confirmationId: preview.confirmation_id }))).toBe("GROUP_CLOSED");
+  });
+
+  it("preserves temporary constraints and the original cap through later calls", async () => {
+    const { ctx, a, peanut, nonveg } = await fixture();
+    const { userId } = await host(ctx);
+    await mutateCart(ctx, userId, { kind: "add", dishId: a.id, qty: 1 },
+      { diet: "veg", extraAllergens: ["peanuts"], maxTotalPaise: a.pricePaise });
+    const preview = await previewOrder(ctx, userId, { maxTotalPaise: a.pricePaise * 3 });
+    expect(preview.safety_receipt.allergens.avoiding).toContain("peanut");
+    expect(preview.safety_receipt.diet.required).toBe("veg");
+    expect(preview.safety_receipt.budget.request_cap_inr).toBe(a.pricePaise / 100);
+    expect(await code(mutateCart(ctx, userId, { kind: "set", dishId: a.id, qty: 2 }))).toBe("BUDGET_EXCEEDED");
+    expect(await code(mutateCart(ctx, userId, { kind: "replace", oldDishId: a.id, newDishId: peanut.id }))).toBe("ALLERGEN_VIOLATION");
+    expect(await code(mutateCart(ctx, userId, { kind: "replace", oldDishId: a.id, newDishId: nonveg.id }))).toBe("DIET_VIOLATION");
+  });
   it("finalize fills ONLY the host's cart; the host still previews and places through the normal path, which marks the group placed", async () => {
     const { ctx, r, a, b } = await fixture();
     const h = await host(ctx); const m = await host(ctx);

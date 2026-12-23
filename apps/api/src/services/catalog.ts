@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   estimateEta, evaluateDish, haversineKm, type EffectiveConstraints, type PolicyDish, type PolicyRestaurant,
 } from "@twiggy/core";
@@ -26,6 +26,7 @@ const etaFor = (p: ProfileRow, r: RestaurantRow, d: DishRow) =>
   estimateEta([d.prepMinutes], { lat: r.lat, lng: r.lng }, { lat: p.lat, lng: p.lng });
 
 export interface SearchParams {
+  request_text?: string | undefined;
   query?: string | undefined;
   cuisine?: string | undefined;
   restaurant_id?: string | undefined;
@@ -57,11 +58,17 @@ export function queryTokens(q: string, excluded: readonly string[]): string[] {
  * ever ranked or returned. `filtered_out` explains (by count) what was removed so callers can be honest.
  */
 export async function searchRestaurants(db: Db, userId: string, p: SearchParams) {
+  const request = " " + tokens(p.request_text ?? "").join(" ") + " ";
+  const names = p.request_text ? await db.selectDistinct({ name: dishes.name }).from(dishes) : [];
+  const namedDishes = [...new Set(names.map(({ name }) => name.replace(/\s*\([^)]*\)$/, "").trim())
+    .filter(name => request.includes(" " + tokens(name).join(" ") + " ")))];
   const profile = await getProfile(db, userId);
   const cons = constraintsFor(profile, { diet: p.diet, extraAllergens: p.exclude_allergens });
   const rs = await db.select().from(restaurants).where(eq(restaurants.city, profile.city));
   const byId = new Map(rs.map((r) => [r.id, r]));
-  const all = (await db.select().from(dishes)).filter((d) => byId.has(d.restaurantId));
+  // Only this city's dishes (indexed by restaurant), and only the requested restaurant when one is named, instead of loading the whole catalogue.
+  const scope = p.restaurant_id ? rs.filter((r) => r.id === p.restaurant_id).map((r) => r.id) : rs.map((r) => r.id);
+  const all = scope.length ? await db.select().from(dishes).where(inArray(dishes.restaurantId, scope)) : [];
   const qTokens = p.query ? queryTokens(p.query, cons.allergens) : [];
 
   let filtered: Record<string, number> = {};
@@ -110,6 +117,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
     });
   return {
     city: profile.city,
+    named_dishes: namedDishes,
     applied_constraints: { diet: cons.diet, allergens: cons.allergens, unrecognised_allergens: cons.unknownAllergens },
     eligible_dish_count: hits.length,
     filtered_out: filtered,
@@ -140,9 +148,9 @@ export async function getMenu(db: Db, userId: string, restaurantId: string) {
 }
 
 /** Deterministic, policy-checked substitutes for a rejected dish (same cuisine, similar price). */
-export async function suggestAlternatives(db: Db, userId: string, dishId: string, limit = 3) {
+export async function suggestAlternatives(db: Db, userId: string, dishId: string, limit = 3, request: import("@twiggy/core").RequestConstraints = {}) {
   const profile = await getProfile(db, userId);
-  const cons: EffectiveConstraints = constraintsFor(profile);
+  const cons: EffectiveConstraints = constraintsFor(profile, request);
   const [orig] = await db.select().from(dishes).where(eq(dishes.id, dishId)).limit(1);
   if (!orig) return [];
   const [origR] = await db.select().from(restaurants).where(eq(restaurants.id, orig.restaurantId)).limit(1);

@@ -19,10 +19,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - name: Lint application sources
+        run: pnpm lint
       - name: Typecheck (api, core, web)
         run: pnpm -r typecheck
       - name: Unit + integration + adversarial tests (PGlite)
         run: pnpm -r test
+      - name: Coverage gate (policy core 100%, API domain layer >= 90% branches)
+        run: pnpm --filter @twiggy/core test:coverage && pnpm --filter @twiggy/api test:coverage
       # Same suites against real PostgreSQL, where row locks and concurrent placement are genuinely exercised.
       # NOT yet verified locally (no Postgres available in the dev environment): treat the first CI result as the evidence.
       - name: Integration tests on real PostgreSQL

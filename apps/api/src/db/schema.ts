@@ -76,6 +76,8 @@ export const carts = pgTable("carts", {
   userId: text("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
   restaurantId: text("restaurant_id").references(() => restaurants.id),
   version: integer("version").notNull().default(1),
+  groupId: text("checkout_group_id"),
+  requestSafety: jsonb("request_safety").$type<import("@twiggy/core").RequestConstraints>().notNull().default({}),
   maxTotalPaise: integer("max_total_paise"), // explicit request budget (hard cap)
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });

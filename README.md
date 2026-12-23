@@ -1,6 +1,10 @@
 # Twiggy Genie
 
-MCP-powered, agentic food ordering for Indian cities. **Status: backend + MCP complete and tested; agent (Genie), web UI and evals are in progress** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
+MCP-powered, agentic food ordering for Indian cities. **Status: local commerce, MCP, web and agent implemented. Public deployment and the current agent release gate remain open.** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
+
+## Release evidence
+
+The full historical baseline covered 40/40 supplied intents at 71.7% strict success. The newer provider-chain subset passed 8/8 scored runs, with four infrastructure exclusions. Recorded cost is unavailable. The current 95% objective remains open. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.
 
 ## Quickstart
 ```powershell
@@ -40,7 +44,8 @@ Verified clients so far: official `@modelcontextprotocol/sdk` client and MCP Ins
 - **API docs:** `GET /openapi.json` (OpenAPI 3.1; tool schemas are generated from the same registry MCP uses).
 - **Docker (unverified):** `docker compose up --build` starts Postgres, API and web. The files are written but have never been built here because Docker is not installed on the dev machine.
 - **Tracing:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to export spans for each tool call and Genie turn. Spans never contain arguments, tokens or addresses. Off by default.
-- **Coverage:** `pnpm --filter @twiggy/api exec vitest run --coverage` (policy core 100%; API service layer 84% branches, see REQUIREMENTS.md).
+- **Coverage:** `pnpm --filter @twiggy/core test:coverage` and `pnpm --filter @twiggy/api test:coverage` (policy core 100%; API domain layer 90.1% branches; both gated in CI).
+- **Latency:** `pnpm --filter @twiggy/api perf` (see REQUIREMENTS.md for numbers and caveats).
 - **Walkthrough:** [WALKTHROUGH.md](WALKTHROUGH.md). **License:** MIT for the code; the dataset is excluded ([LICENSE](LICENSE)).
 
 ## Architecture at a glance
@@ -62,7 +67,7 @@ flowchart LR
     SIM["Order simulator<br/>(DB-backed state machine)"]
   end
   DB[("PostgreSQL<br/>(PGlite in dev)")]
-  LLM["LLM providers<br/>Groq / Gemini / Claude"]
+  LLM["LLM providers (free tiers)<br/>Groq / Gemini / Kilo / OpenRouter"]
   UI --> REST
   EXT --> MCP
   REST --> OPS
@@ -109,7 +114,7 @@ flowchart TD
   R -->|order / browse| DISC["Discovery (Gemini): search + shortlist"]
   DISC --> SUB{"Shortlist is a substitute<br/>for a named dish?"}
   SUB -->|yes| OFF["Offer it; add NOTHING; wait for yes/no"]
-  SUB -->|no| CART["Cart agent (Claude): add, then preview_order"]
+  SUB -->|no| CART["Cart agent (fallback chain): add, then preview_order"]
   CART --> GUARD["Guards: IDs and prices must come from tool results;<br/>no success claims without a successful tool call"]
   GUARD --> OUT["Structured cards from backend data<br/>(candidates, offer, cart, preview, order)"]
 ```

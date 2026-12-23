@@ -10,6 +10,29 @@ import { evalUser, findDish, harness } from "./helpers.js";
 
 const code = async (p: Promise<unknown>) => p.then(() => "OK", (e) => (e as { code?: string }).code ?? String(e));
 
+describe("request integrity", () => {
+  it("recognizes named dishes even when discovery filters exclude them", async () => {
+    const { ctx } = await harness();
+    const u = await evalUser(ctx, { diet: "veg", city: "Bengaluru" });
+    const search = await searchRestaurants(ctx.db, u.userId, { request_text: "Please order Chettinad Chicken", restaurant_id: "R001" });
+    expect(search.named_dishes).toContain("Chettinad Chicken");
+    expect(search.results.flatMap(r => r.dishes).every(d => d.veg_type === "veg")).toBe(true);
+  });
+
+  it("rejects reuse of an idempotency key for another valid preview", async () => {
+    const { ctx } = await harness();
+    const u = await evalUser(ctx, { diet: "veg", city: "Bengaluru" });
+    const add = () => mutateCart(ctx, u.userId, { kind: "add", dishId: "D0001", qty: 1 });
+    await add();
+    const first = await previewOrder(ctx, u.userId);
+    await placeOrder(ctx, u.userId, { confirmationId: first.confirmation_id, idempotencyKey: "retry" });
+    await add();
+    const second = await previewOrder(ctx, u.userId);
+    expect(await code(placeOrder(ctx, u.userId, { confirmationId: second.confirmation_id, idempotencyKey: "retry" }))).toBe("CONFLICT");
+    expect((await viewCart(ctx.db, u.userId)).items).toHaveLength(1);
+  });
+});
+
 describe("seed", () => {
   it("imports 120 restaurants / 3000 dishes with original ids, idempotently", async () => {
     const { ctx } = await harness();
@@ -141,6 +164,7 @@ describe("confirmation protocol (M3)", () => {
     const p = await previewOrder(ctx, u.userId);
     const o = await placeOrder(ctx, u.userId, { confirmationId: p.confirmation_id, idempotencyKey: "k1" });
     expect(await code(placeOrder(ctx, u.userId, { confirmationId: p.confirmation_id }))).toBe("CONFIRMATION_ALREADY_USED");
+    expect(await code(placeOrder(ctx, u.userId, { confirmationId: "invalid", idempotencyKey: "k1" }))).toBe("CONFIRMATION_INVALID");
     expect((await placeOrder(ctx, u.userId, { confirmationId: p.confirmation_id, idempotencyKey: "k1" })).order_id).toBe(o.order_id);
     expect((await ctx.db.select({ n: count() }).from(orders).where(eq(orders.userId, u.userId)))[0]!.n).toBe(1);
   });

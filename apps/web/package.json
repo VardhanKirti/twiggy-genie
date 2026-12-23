@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
-    "lint": "next lint",
+    "lint": "oxlint --deny-warnings app components lib",
     "e2e": "playwright test",
     "lighthouse": "node scripts/lighthouse.mjs"
   },

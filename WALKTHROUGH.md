@@ -36,5 +36,8 @@ It is built as a trustworthy transaction system with a food UI on top, not a cha
 - Verified only with the official MCP SDK client and Inspector CLI; not Claude Desktop or Cursor.
 - Real PostgreSQL path, Docker build, CI workflow, OTLP export to a real collector, and any deployment have not been run.
 - Voice and Hinglish bonus features not started.
-- API service-layer branch coverage is 84%, short of the 90% target (the policy core is 100%).
+- API domain-layer branch coverage is 90.1%: it meets the target by a thin margin (the policy core is 100%).
+- Latency was measured on PGlite on a dev machine, not on the deployed stack.
 - The public repository and push need the owner's action.
+
+For the current database verification, temporary-constraint behavior and release limits, see [HARDENING.md](HARDENING.md).

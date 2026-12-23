@@ -1,0 +1,1 @@
+ALTER TABLE "carts" ADD COLUMN "request_safety" jsonb DEFAULT '{}'::jsonb NOT NULL;

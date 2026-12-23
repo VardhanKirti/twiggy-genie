@@ -1,0 +1,76 @@
+{
+  "flowNote": "the two flow rows are 2 and 4 sequential HTTP calls per sample, so compare them with a per-request target by dividing",
+  "when": "2026-12-22T06:02:51.718Z",
+  "node": "v24.22.3",
+  "os": "win32 10.0.26300",
+  "cpus": 12,
+  "db": "pglite (in-process)",
+  "requests_per_endpoint": 180,
+  "concurrency": 8,
+  "target_p95_ms": 300,
+  "results": [
+    {
+      "name": "GET /health",
+      "n": 180,
+      "errors": 0,
+      "p50": 9.1,
+      "p95": 13.3,
+      "p99": 33.1,
+      "max": 33.2
+    },
+    {
+      "name": "POST /api/eval/token",
+      "n": 180,
+      "errors": 0,
+      "p50": 38.7,
+      "p95": 61.1,
+      "p99": 62.8,
+      "max": 65.8
+    },
+    {
+      "name": "tool search_restaurants",
+      "n": 180,
+      "errors": 0,
+      "p50": 212.2,
+      "p95": 238.3,
+      "p99": 246.5,
+      "max": 247.3
+    },
+    {
+      "name": "tool get_menu",
+      "n": 180,
+      "errors": 0,
+      "p50": 64.8,
+      "p95": 71.4,
+      "p99": 72.8,
+      "max": 73.1
+    },
+    {
+      "name": "tool view_cart",
+      "n": 180,
+      "errors": 0,
+      "p50": 37.5,
+      "p95": 51.4,
+      "p99": 65.1,
+      "max": 65.1
+    },
+    {
+      "name": "add_to_cart + preview_order (fresh user)",
+      "n": 180,
+      "errors": 0,
+      "p50": 212.1,
+      "p95": 236.8,
+      "p99": 237.6,
+      "max": 237.6
+    },
+    {
+      "name": "full order: add, preview, place, track",
+      "n": 180,
+      "errors": 0,
+      "p50": 415.1,
+      "p95": 440.8,
+      "p99": 441.5,
+      "max": 441.5
+    }
+  ]
+}

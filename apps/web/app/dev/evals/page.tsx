@@ -46,7 +46,7 @@ export default function EvalDashboard() {
       <section aria-labelledby="run-h"><h2 id="run-h" className="sr-only">Run details</h2>
         <dl className="grid gap-x-6 gap-y-1 rounded-card border border-line bg-paper p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {[["Run", meta.run_id], ["Started", new Date(meta.started_at).toLocaleString("en-IN")], ["Duration", `${meta.duration_s}s`], ["Dataset", meta.dataset_version], ["Prompts", meta.prompt_version], ["Commit", `${meta.commit}${meta.dirty ? " (+uncommitted changes)" : ""}`], ["Database", meta.database], ["Judge", meta.judge ?? "off"], ["Cost", meta.pricing_configured ? "configured" : "not computed (no pricing set)"]].map(([k, v]) => <div key={k} className="flex gap-2"><dt className="w-20 shrink-0 font-semibold text-muted">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
-          <div className="sm:col-span-2 lg:col-span-3"><dt className="inline font-semibold text-muted">Models: </dt><dd className="inline">{Object.entries(meta.models).map(([k, v]) => `${k}=${v}`).join(" · ")}</dd></div>
+          <div className="sm:col-span-2 lg:col-span-3"><dt className="inline font-semibold text-muted">Models: </dt><dd className="inline">{Object.entries(meta.models as Record<string, string | string[]>).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(" → ") : v}`).join(" · ")}</dd></div>
         </dl>
       </section>
 

@@ -25,7 +25,7 @@ import { openMeteo, recommendNow, type WeatherProvider } from "../services/recom
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
 import { buildOpenApi, toOpenApiPath } from "./openapi.js";
 
-export interface AppOptions { ctx: Ctx; webOrigin: string; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider }
+export interface AppOptions { ctx: Ctx; webOrigin: string; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider; rateLimitMax?: number }
 const COOKIE = "tg_session";
 
 declare module "fastify" { interface FastifyInstance { routeTable: string[] } }
@@ -44,7 +44,7 @@ export async function buildApp(o: AppOptions) {
   app.decorate("routeTable", routeTable);
   await app.register(cors, { origin: [o.webOrigin], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
   await app.register(cookie);
-  await app.register(rateLimit, { global: true, max: 1200, timeWindow: "1 minute" });
+  await app.register(rateLimit, { global: true, max: o.rateLimitMax ?? 1200, timeWindow: "1 minute" });
 
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof AppError) return reply.status(err.httpStatus).send({ error: { ...err.toJSON(), correlation_id: req.id } });
@@ -146,7 +146,7 @@ export async function buildApp(o: AppOptions) {
   app.get("/api/profile", async (req) => publicProfile(await getProfile(ctx.db, await authenticate(req, { allowCookie: true }))));
   app.patch("/api/profile", async (req) => {
     const uid = await authenticate(req, { allowCookie: true });
-    const patch = ProfileInput.partial().parse(req.body);
+    const patch = ProfileInput.partial().extend({ allergens: ProfileInput.shape.allergens.removeDefault().optional() }).parse(req.body);
     return publicProfile(await updateProfile(ctx, uid, patch));
   });
 
@@ -236,7 +236,7 @@ export async function buildApp(o: AppOptions) {
       // A dropped client never aborts the turn: it always completes and persists, so state cannot be left half-written.
       await runTurn(o.genie, uid, { conversationId: body.conversation_id, message: body.message, action: body.action }, send);
     } catch (e) {
-      send({ type: "error", ...(e instanceof AppError ? { code: e.code, message: e.message } : { code: "AGENT_ERROR", message: "Something went wrong. Nothing was changed." }) } as never);
+      send({ type: "error", ...(e instanceof AppError ? { code: e.code, message: e.message } : { code: "AGENT_ERROR", message: "The request was interrupted. Check your cart and order history before retrying." }) } as never);
     }
     res.end();
   });

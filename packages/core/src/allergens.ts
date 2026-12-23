@@ -31,7 +31,7 @@ export function normalizeAllergens(input: readonly string[]): NormalizedAllergen
     const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
     if (!key) continue;
     const hit = ALIASES[key] ?? ALIASES[key.replace(/[ -]/g, "_")];
-    if (hit) hit.forEach((a) => out.add(a));
+    if (Array.isArray(hit)) hit.forEach((a) => out.add(a));
     else unknown.push(raw);
   }
   return { canonical: ALLERGENS.filter((a) => out.has(a)), unknown };

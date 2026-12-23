@@ -5,13 +5,15 @@
   "type": "module",
   "packageManager": "pnpm@12.30.1",
   "scripts": {
+    "lint": "oxlint --deny-warnings apps/api/src apps/web/app apps/web/components apps/web/lib packages/core/src",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r build"
   },
   "devDependencies": {
+    "@types/node": "^24.0.0",
+    "oxlint": "1.98.0",
     "typescript": "~5.9.0",
-    "vitest": "^5.1.2",
-    "@types/node": "^24.0.0"
+    "vitest": "^5.1.2"
   }
 }

@@ -37,6 +37,8 @@ describe("allergens", () => {
     expect(normalizeAllergens(["nuts"]).canonical).toEqual(["peanut", "tree_nut"]);
   });
   it("reports unknown terms instead of dropping them", () => {
+    expect(codes(dish(), c("veg", ["mustard"]))).toContain("METADATA_INVALID");
+    expect(normalizeAllergens(["constructor"]).unknown).toEqual(["constructor"]);
     expect(normalizeAllergens(["mustard"]).unknown).toEqual(["mustard"]);
   });
   it("blocks a dish containing any prohibited allergen", () => {

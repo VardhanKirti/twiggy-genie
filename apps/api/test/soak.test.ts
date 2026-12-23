@@ -115,3 +115,14 @@ describe("session and token expiry", () => {
     expect(await userFromBearer(h.ctx, "tok_" + "x".repeat(40))).toBeNull();
   });
 });
+
+it.runIf(process.env.TEST_DATABASE_URL)("serializes conversations across database sessions and releases locks after failure", async () => {
+  const { h } = await harness();
+  const lock = h.withConversationLock!;
+  await lock("concurrency-regression", async () => {
+    await expect(lock("concurrency-regression", async () => {})).rejects.toMatchObject({ code: "CONFLICT" });
+    await lock("another-conversation", async () => {});
+  });
+  await expect(lock("concurrency-regression", async () => { throw new Error("interrupted"); })).rejects.toThrow("interrupted");
+  await lock("concurrency-regression", async () => {});
+});

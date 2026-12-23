@@ -12,3 +12,8 @@ apps/web/playwright-report
 apps/web/test-results
 apps/web/.e2e-db
 apps/web/lighthouse-results/*.tmp
+
+# local LLM usage accounting (per machine)
+.llm-quota.json
+.llm-quota.json.*.tmp
+*.log

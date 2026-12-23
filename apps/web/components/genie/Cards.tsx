@@ -122,11 +122,28 @@ export function CartCard({ cart }: { cart: NonNullable<AssistantMsg["cart"]> }) 
 }
 
 export function OrderCard({ order }: { order: NonNullable<AssistantMsg["order"]> }) {
+  const [status, setStatus] = useState(order.status);
+  useEffect(() => {
+    setStatus(order.status);
+    if (order.status === "DELIVERED" || order.status === "CANCELLED") return;
+    const stream = new EventSource(`/api/orders/${order.order_id}/stream`);
+    let sequence = 0;
+    stream.addEventListener("status", (event: MessageEvent<string>) => {
+      const seq = Number(event.lastEventId);
+      if (seq <= sequence) return;
+      const update = JSON.parse(event.data);
+      if (update.order_id !== order.order_id) return;
+      sequence = seq;
+      setStatus(update.status);
+    });
+    stream.addEventListener("end", () => stream.close());
+    return () => stream.close();
+  }, [order.order_id, order.status]);
   return (
     <section aria-label="Order placed" className="rounded-card border-2 border-leaf bg-sage/50 p-4">
       <p className="text-sm font-bold text-leaf-dark">Order placed (simulated)</p>
       <p className="text-lg font-extrabold">{order.restaurant.name} · {inr(order.total_inr)}</p>
-      <p className="text-sm text-muted">Status: <b>{order.status.replaceAll("_", " ").toLowerCase()}</b> · about {order.eta_minutes} min (simulated). No real food is ordered and nobody is charged.</p>
+      <p className="text-sm text-muted">Status: <b>{status.replaceAll("_", " ").toLowerCase()}</b> · about {order.eta_minutes} min (simulated). No real food is ordered and nobody is charged.</p>
       <Link href={`/orders/${order.order_id}`} className="mt-2 inline-block"><Button variant="secondary">Track this order</Button></Link>
     </section>
   );

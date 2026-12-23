@@ -1,14 +1,14 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { estimateEta, evaluateCart, normalizeAllergens, type AckKind } from "@twiggy/core";
+import { estimateEta, evaluateCart, normalizeAllergens, type RequestConstraints, type AckKind } from "@twiggy/core";
 import type { Db } from "../db/client.js";
-import { cartItems, carts, confirmations, orderEvents, orderItems, orders } from "../db/schema.js";
+import { cartItems, carts, confirmations, groupOrders, orderEvents, orderItems, orders } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { STAGE_SECONDS } from "../lib/lifecycle.js";
 import { canonicalJson, newId, randomToken, sha256 } from "../lib/ids.js";
-import { ensureCart, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
-import { markGroupPlaced } from "./groups.js";
-import { constraintsFor, getProfile, type ProfileRow } from "./profile.js";
+import { ensureCart, hardCap, tightenRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
+import { validateGroupCheckout } from "./groups.js";
+import { constraintsFor, lockedProfile, type ProfileRow } from "./profile.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -17,25 +17,27 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
  * if any price, availability, item, quantity, address, budget or safety-profile field differs, the
  * confirmation is stale. This is why consent cannot be replayed against a changed order.
  */
-function snapshotHash(userId: string, cartId: string, version: number, lines: LoadedLine[], p: ProfileRow, cap: number | null): string {
+function snapshotHash(userId: string, cartId: string, version: number, lines: LoadedLine[], p: ProfileRow, cap: number | null, request: RequestConstraints, groupId: string | null): string {
   return sha256(canonicalJson({
-    userId, cartId, version,
+    userId, cartId, version, groupId, requestDiet: request.diet, requestAllergens: [...(request.extraAllergens ?? [])].sort(),
     items: lines.map((l) => ({ d: l.dish.id, q: l.quantity, p: l.dish.pricePaise, open: l.restaurant.isOpen })),
     address: { line: p.addressLine, city: p.city, lat: p.lat, lng: p.lng },
     safety: { diet: p.diet, allergens: [...p.allergens].sort(), budget: p.defaultBudgetPaise, cap },
   }));
 }
 
-export async function previewOrder(ctx: Ctx, userId: string, opts: { maxTotalPaise?: number } = {}) {
-  const profile = await getProfile(ctx.db, userId);
+export async function previewOrder(ctx: Ctx, userId: string, opts: RequestConstraints = {}) {
   const result = await ctx.db.transaction(async (tx) => {
+    const profile = await lockedProfile(tx, userId);
     const cart = await ensureCart(tx, userId);
-    const cap = opts.maxTotalPaise ?? cart.maxTotalPaise ?? null;
+    const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise);
     const lines = await loadLines(tx, cart.id);
-    const cons = constraintsFor(profile, cap ? { maxTotalPaise: cap } : {});
+    if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
+    const safety = tightenRequest(cart.requestSafety, opts);
+    const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cap ?? undefined });
     const ev = evaluateCart(cons, toPolicyLines(lines));
     if (!ev.ok) throw violationsToError(ev.violations);
-    if (cap !== cart.maxTotalPaise) await tx.update(carts).set({ maxTotalPaise: cap }).where(eq(carts.id, cart.id));
+    await tx.update(carts).set({ requestSafety: safety, maxTotalPaise: cap }).where(eq(carts.id, cart.id));
 
     // A new preview supersedes any earlier open confirmation for this cart.
     await tx.update(confirmations).set({ supersededAt: ctx.now() })
@@ -45,14 +47,14 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: { maxTotalPai
     const expiresAt = new Date(ctx.now().getTime() + ctx.confirmationTtlSeconds * 1000);
     await tx.insert(confirmations).values({
       idHash: sha256(id), userId, cartId: cart.id, cartVersion: cart.version,
-      snapshotHash: snapshotHash(userId, cart.id, cart.version, lines, profile, cap),
+      snapshotHash: snapshotHash(userId, cart.id, cart.version, lines, profile, cap, safety, cart.groupId),
       totalPaise: ev.totalPaise, requiresHighValueAck: ev.requiredAcks.includes("high_value"),
       requiresBudgetAck: ev.requiredAcks.includes("default_budget"), expiresAt,
     });
-    return { id, expiresAt, lines, ev, cap, version: cart.version, cons };
+    return { profile, id, expiresAt, lines, ev, cap, version: cart.version, cons };
   });
 
-  const { lines, ev, cons } = result;
+  const { profile, lines, ev, cons } = result;
   const r = lines[0]!.restaurant;
   const eta = estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: r.lat, lng: r.lng }, { lat: profile.lat, lng: profile.lng });
   const norm = normalizeAllergens(profile.allergens);
@@ -97,19 +99,22 @@ export interface PlaceInput {
 }
 
 export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
-  const profile = await getProfile(ctx.db, userId);
   const orderId = await ctx.db.transaction(async (tx) => {
-    // Idempotent client retry: same key → same order, never a second one.
-    if (input.idempotencyKey) {
-      const [dup] = await tx.select({ id: orders.id }).from(orders)
-        .where(and(eq(orders.userId, userId), eq(orders.idempotencyKey, input.idempotencyKey))).limit(1);
-      if (dup) return dup.id;
-    }
+    const profile = await lockedProfile(tx, userId);
     // Unknown id and another user's id are indistinguishable by design (no existence oracle).
     const [found] = await tx.select().from(confirmations)
       .where(and(eq(confirmations.idHash, sha256(input.confirmationId)), eq(confirmations.userId, userId))).limit(1);
     if (!found) throw new AppError("CONFIRMATION_INVALID", "Unknown confirmation id. Call preview_order first.");
 
+    // Idempotent client retry: same key → same order, never a second one.
+    if (input.idempotencyKey) {
+      const [dup] = await tx.select({ id: orders.id }).from(orders)
+        .where(and(eq(orders.userId, userId), eq(orders.idempotencyKey, input.idempotencyKey))).limit(1);
+      if (dup) {
+        if (found.orderId !== dup.id) throw new AppError("CONFLICT", "Idempotency key belongs to another preview.", {}, 409);
+        return dup.id;
+      }
+    }
     const cart = await ensureCart(tx, userId); // locks the cart row: serialises concurrent placements
     const [conf] = await tx.select().from(confirmations).where(eq(confirmations.idHash, found.idHash)).for("update");
     if (!conf) throw new AppError("CONFIRMATION_INVALID", "Unknown confirmation id. Call preview_order first.");
@@ -121,11 +126,12 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
       throw new AppError("CONFIRMATION_EXPIRED", "This confirmation expired. Call preview_order again.");
 
     const lines = await loadLines(tx, cart.id);
-    if (snapshotHash(userId, cart.id, cart.version, lines, profile, cart.maxTotalPaise) !== conf.snapshotHash)
+    if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
+    if (snapshotHash(userId, cart.id, cart.version, lines, profile, cart.maxTotalPaise, cart.requestSafety, cart.groupId) !== conf.snapshotHash)
       throw new AppError("CONFIRMATION_STALE", "Prices, availability or your profile changed. Call preview_order again.");
 
     // Re-run every safety rule against live data immediately before committing.
-    const ev = evaluateCart(constraintsFor(profile, cart.maxTotalPaise ? { maxTotalPaise: cart.maxTotalPaise } : {}), toPolicyLines(lines));
+    const ev = evaluateCart(constraintsFor(profile, { ...cart.requestSafety, maxTotalPaise: cart.maxTotalPaise ?? undefined }), toPolicyLines(lines));
     if (!ev.ok) throw violationsToError(ev.violations);
     if (ev.totalPaise !== conf.totalPaise) throw new AppError("CONFIRMATION_STALE", "Total changed. Call preview_order again.");
 
@@ -157,9 +163,9 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
     })));
     await tx.insert(orderEvents).values({ orderId: id, userId, status: "PLACED", at: now });
     await tx.update(confirmations).set({ orderId: id }).where(eq(confirmations.idHash, conf.idHash));
-    await markGroupPlaced(tx, userId, id, restaurant.id, lines.map((l) => ({ dishId: l.dish.id, quantity: l.quantity })));
+    if (cart.groupId) await tx.update(groupOrders).set({ status: "placed", orderId: id }).where(eq(groupOrders.id, cart.groupId));
     await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-    await tx.update(carts).set({ restaurantId: null, maxTotalPaise: null, version: cart.version + 1, updatedAt: now }).where(eq(carts.id, cart.id));
+    await tx.update(carts).set({ restaurantId: null, groupId: null, requestSafety: {}, maxTotalPaise: null, version: cart.version + 1, updatedAt: now }).where(eq(carts.id, cart.id));
     return id;
   });
   const { getOrder } = await import("./orders.js");

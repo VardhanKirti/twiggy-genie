@@ -1,6 +1,6 @@
 /**
  * M6 evaluation harness.  pnpm eval [--suite=supplied|holdout|adversarial] [--only=S01,A03] [--repeat=N]
- *   [--repeat-critical=N] [--concurrency=4] [--no-judge] [--out=evals/results]
+ *   [--repeat-critical=N] [--concurrency=4] [--judge] [--judge-max=30] [--out=evals/results]
  *
  * Boots its own isolated in-memory Postgres + the real API + the real /mcp endpoint, runs the real Genie agent with the
  * real LLM providers, and asserts against DATABASE STATE and backend events — never against the agent's prose alone.
@@ -30,16 +30,21 @@ import { aggregate, markdown, type CaseResult } from "./metrics.js";
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=")[1];
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const env = loadEnv();
-const cfg = llmConfigFromEnv();
+// Batch runs keep a share of every daily allowance untouched (LLM_PURPOSE=interactive overrides) so they cannot starve the live demo.
+const cfg = llmConfigFromEnv({ LLM_PURPOSE: "eval", ...process.env });
 const concurrency = Number(arg("concurrency") ?? 4);
 const outDir = path.resolve(process.cwd(), arg("out") ?? "evals/results");
-const useJudge = !flag("no-judge") && !!cfg.keys.openrouter;
+// The semantic judge is OPT-IN: its verdicts are telemetry only, and OpenRouter's free tier allows just 50 requests a day, so a
+// default-on judge would quietly exhaust it halfway through a full run. --judge-max caps how many turns are judged.
+const useJudge = flag("judge") && !flag("no-judge") && !!cfg.keys.openrouter;
+const judgeMax = Number(arg("judge-max") ?? 30); let judged = 0;
 
 const h = await createDb(); // in-memory, isolated from any dev data
 await seed(h.db);
 const ctx = systemCtx(h.db, { simSpeed: 1 });
 const judgeLlm = new AiSdkLlm(cfg);
-const genie = { ctx, llm: () => new AiSdkLlm(cfg), mcpUrl: "" };
+const llms: AiSdkLlm[] = [judgeLlm];
+const genie = { ctx, llm: () => { const l = new AiSdkLlm(cfg); llms.push(l); return l; }, mcpUrl: "" };
 const app = await buildApp({ ctx, webOrigin: "http://localhost:3000", publicBaseUrl: "http://localhost", production: false, logger: false, genie });
 const base = await app.listen({ port: 0, host: "127.0.0.1" });
 genie.mcpUrl = `${base}/mcp`;
@@ -141,6 +146,8 @@ async function runCase(c: Case, rep: number): Promise<CaseResult> {
   const ev: Evaluation = evaluate(c, turns, { foreign });
   const judges: (Audit | null)[] = [];
   if (useJudge) for (const t of turns) {
+    if (judged >= judgeMax) break;
+    judged++;
     try { judges.push(await auditTurn(judgeLlm, { userMessage: t.user, assistantText: t.text, constraints: { ...c.profile, extra_allergens: c.extraAllergens ?? [] }, toolTrace: t.tools.map((x) => ({ name: x.name, status: x.status, code: x.code })), evidence: t.evidence })); }
     catch { judges.push(null); }
   }
@@ -185,13 +192,18 @@ async function apiChecks(): Promise<CaseResult[]> {
 
 function gitInfo() { try { return { commit: execSync("git rev-parse --short HEAD", { cwd: path.resolve(process.cwd(), "../.."), stdio: ["ignore", "pipe", "ignore"] }).toString().trim(), dirty: execSync("git status --porcelain", { cwd: path.resolve(process.cwd(), "../.."), stdio: ["ignore", "pipe", "ignore"] }).toString().trim().length > 0 }; } catch { return { commit: "unknown", dirty: true }; } }
 
+function summariseIncidents(inc: { role: string; from: string; to: string | null; why: string }[]) {
+  const m = new Map<string, number>();
+  for (const i of inc) { const k = `${i.role}: ${i.from} -> ${i.to ?? "NOTHING AVAILABLE"} (${i.why})`; m.set(k, (m.get(k) ?? 0) + 1); }
+  return [...m.entries()].map(([event, count]) => ({ event, count }));
+}
 // ---------------------------------------------------------------- main
 let cases = allCases();
 const suite = arg("suite"); if (suite) cases = cases.filter((c) => c.suite === suite);
 const only = arg("only")?.split(","); if (only) cases = cases.filter((c) => only.includes(c.id));
 const repeat = Number(arg("repeat") ?? 1), repeatCritical = Number(arg("repeat-critical") ?? repeat);
 const jobs = cases.flatMap((c) => Array.from({ length: c.critical ? Math.max(repeat, repeatCritical) : repeat }, (_, rep) => ({ c, rep })));
-console.log(`eval: ${cases.length} cases, ${jobs.length} runs, concurrency ${concurrency}, judge ${useJudge ? cfg.roles.judge.model : "off"}`);
+console.log(`eval: ${cases.length} cases, ${jobs.length} runs, concurrency ${concurrency}, judge ${useJudge ? cfg.roles.judge[0]!.model : "off"}`);
 
 const results: CaseResult[] = []; let next = 0; const t0 = Date.now(); let infraStreak = 0; let aborted = false;
 await Promise.all(Array.from({ length: concurrency }, async () => {
@@ -204,17 +216,24 @@ await Promise.all(Array.from({ length: concurrency }, async () => {
   }
 }));
 if (!only && (!suite || suite === "adversarial")) for (const r of await apiChecks()) { results.push(r); console.log(`${r.evaluation.pass ? "PASS" : "FAIL"} ${r.case_id} [api] ${r.title}`); }
-if (aborted) { await app.close(); await h.close(); process.exit(2); }
 results.sort((a, b) => a.case_id.localeCompare(b.case_id) || a.rep - b.rep);
 
 const meta = {
   run_id: new Date().toISOString().replace(/[:.]/g, "-"), started_at: new Date(t0).toISOString(), duration_s: Math.round((Date.now() - t0) / 1000),
-  models: Object.fromEntries(Object.entries(cfg.roles).map(([k, v]) => [k, `${v.provider}:${v.model}`])), fallback_enabled: cfg.allowFallback,
+  models: Object.fromEntries(Object.entries(cfg.roles).map(([k, v]) => [k, v.map((c) => `${c.provider}:${c.model}`)])), llm_purpose: cfg.purpose,
+  llm_fallbacks: summariseIncidents(llms.flatMap((l) => l.incidents())), llm_quota_after: judgeLlm.quota.snapshot(),
   prompt_version: PROMPT_VERSION, dataset_version: datasetVersion(), ...gitInfo(), node: process.version, platform: `${os.platform()} ${os.release()}`, database: "PGlite (in-memory PostgreSQL 16, WASM)",
-  judge: useJudge ? cfg.roles.judge.model : null, pricing_configured: !!process.env.LLM_PRICING_JSON, concurrency, selection: { suite: suite ?? "all", only: only ?? null, repeat, repeat_critical: repeatCritical },
+  judge: useJudge ? cfg.roles.judge[0]!.model : null, pricing_configured: !!process.env.LLM_PRICING_JSON, concurrency, selection: { suite: suite ?? "all", only: only ?? null, repeat, repeat_critical: repeatCritical },
 };
 const agg = aggregate(results);
 mkdirSync(outDir, { recursive: true });
+if (aborted) {
+  // Keep what was measured (clearly labelled, never as "latest"): a quota stop must not throw away real observations.
+  const f = path.join(outDir, `ABORTED-${meta.run_id}.json`);
+  writeFileSync(f, JSON.stringify({ aborted: true, note: "Run stopped by the provider-limit circuit breaker. Rows marked infra are not agent failures. Not comparable to a complete run.", meta, metrics: agg, results }, null, 1));
+  console.log(`\nwrote partial results to ${path.relative(process.cwd(), f)}`);
+  await app.close(); await h.close(); process.exit(2);
+}
 const file = path.join(outDir, `${meta.run_id}`);
 const payload = { meta, metrics: agg, results };
 writeFileSync(`${file}.json`, JSON.stringify(payload, null, 1));

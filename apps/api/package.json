@@ -8,12 +8,13 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.reporter=text-summary --coverage.include=src/services/** --coverage.include=src/agent/guards.ts --coverage.include=src/lib/** --coverage.thresholds.branches=90 --coverage.thresholds.statements=90",
+    "perf": "tsx scripts/perf.ts",
     "db:generate": "drizzle-kit generate",
     "seed": "tsx src/db/seed-cli.ts",
     "eval": "tsx evals/run.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.125",
     "@ai-sdk/google": "^4.0.146",
     "@ai-sdk/groq": "^4.0.99",
     "@electric-sql/pglite": "^0.6.3",

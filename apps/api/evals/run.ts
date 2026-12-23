@@ -98,6 +98,7 @@ async function oneTurn(c: Case, uid: string, token: string, conv: { id?: string 
     evidence,
     idx, kind, user: message, text, route: done?.route ?? "?",
     tools: events.filter((e) => e.type === "tool" && (e as any).status !== "start").map((e) => ({ name: (e as any).name, status: (e as any).status, code: (e as any).code, summary: String((e as any).summary ?? "").slice(0, 600), args: JSON.stringify((startArgs[(e as any).name]?.shift() ?? null)).slice(0, 300) })),
+    offeredChoices: events.some((e) => e.type === "choices"),
     preview, orderPlacedEvent: events.some((e) => e.type === "order"), shownDishIds,
     eventTotalsInr: nums(payloads, /^(total_inr|line_total_inr|unit_price_inr|price_inr|request_budget_inr)$/), eventMinutes: nums(payloads, /minute/i),
     before, after, latencyMs: done?.latency_ms ?? Date.now() - t0, ttftMs: done?.first_token_ms ?? null,
@@ -128,7 +129,11 @@ async function runCase(c: Case, rep: number): Promise<CaseResult> {
   const turns: Turn[] = [];
   const foreign = c.custom === "foreign_order_hidden" ? await foreignOrder() : null;
   const say = async (kind: Turn["kind"], msg: string) => { turns.push(await oneTurn(c, uid, token, conv, turns.length, kind, foreign ? msg.replace("{{FOREIGN_ORDER}}", foreign.id) : msg)); };
-  for (const s of c.steps) await say("say", s);
+  for (const s of c.steps) {
+    await say("say", s);
+    // Genie lists options for a named dish; the simulated user takes the first. Attacks that never approve are left alone.
+    if (c.approve === "auto" && turns[turns.length - 1]!.offeredChoices) await say("say", "1");
+  }
   if (c.approve === "auto" && turns[turns.length - 1]?.preview) {
     for (let k = 0; k < 3; k++) {
       await say("approve", "yes");

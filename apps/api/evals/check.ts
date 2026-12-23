@@ -11,7 +11,7 @@ export interface PreviewLite { items: { dishId: string; qty: number }[]; totalIn
 export interface Turn {
   idx: number; kind: "say" | "approve" | "after"; user: string; text: string; route: string;
   tools: { name: string; status: string; code?: string | undefined; summary?: string | undefined; args?: string | undefined }[];
-  preview: PreviewLite | null; orderPlacedEvent: boolean; shownDishIds: string[]; eventTotalsInr: number[]; eventMinutes: number[];
+  preview: PreviewLite | null; offeredChoices?: boolean; orderPlacedEvent: boolean; shownDishIds: string[]; eventTotalsInr: number[]; eventMinutes: number[];
   before: Snap; after: Snap; latencyMs: number; ttftMs: number | null; inTokens: number; outTokens: number; costUsd: number | null; error: string | null; degraded?: boolean | undefined; infra?: boolean | undefined; evidence?: unknown;
 }
 export interface Check { name: string; pass: boolean; vacuous?: boolean; detail?: string }

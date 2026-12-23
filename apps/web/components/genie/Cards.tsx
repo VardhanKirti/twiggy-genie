@@ -54,7 +54,7 @@ export function ConstraintChips({ c }: { c?: Constraints | undefined }) {
   return <p className="flex flex-wrap items-center gap-1.5 text-xs"><span className="font-semibold text-muted">Understood:</span>{chips.map((x) => <span key={x} className="rounded-full bg-saffron-soft px-2 py-0.5 font-semibold">{x}</span>)}</p>;
 }
 
-export function PreviewCard({ m, active, busy, onAction }: { m: AssistantMsg; active: boolean; busy: boolean; onAction: (a: "approve" | "decline") => void }) {
+export function PreviewCard({ m, active, busy, onAction }: { m: AssistantMsg; active: boolean; busy: boolean; onAction: (a: "approve" | "decline" | "refresh") => void }) {
   const p = m.preview!; const [left, setLeft] = useState(() => secondsLeft(m));
   useEffect(() => { if (!active) return; const t = setInterval(() => setLeft(secondsLeft(m)), 1000); return () => clearInterval(t); }, [active, m]);
   const expired = left <= 0; const live = active && !expired;
@@ -73,7 +73,9 @@ export function PreviewCard({ m, active, busy, onAction }: { m: AssistantMsg; ac
           <Button variant="secondary" onClick={() => onAction("decline")} disabled={busy}>Not yet</Button>
           <span className="text-xs text-muted" role="timer" aria-label="Time left to approve">Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>
         </div>
-      ) : <p className="mt-3 text-sm font-semibold text-muted">{expired && active ? "This summary expired. Ask Genie to prepare it again." : "This summary is no longer current."}</p>}
+      ) : expired && active ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2"><p className="text-sm font-semibold text-muted">This summary expired.</p><Button variant="secondary" onClick={() => onAction("refresh")} disabled={busy}>Show a fresh summary</Button></div>
+      ) : <p className="mt-3 text-sm font-semibold text-muted">This summary is no longer current.</p>}
     </section>
   );
 }

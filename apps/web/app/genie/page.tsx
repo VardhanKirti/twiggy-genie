@@ -8,10 +8,10 @@ import { Button, Empty, Notice, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { applyEvent, newAssistant, streamChat, type AssistantMsg, type ChatMsg } from "@/lib/genie";
 import { qk, useMe } from "@/lib/hooks";
+import { forgetChat, loadChat, saveChat } from "@/lib/chat-store";
 import { cn } from "@/lib/format";
 import { speak, spokenReply, stopSpeaking, useSpeechInput, type VoiceLang } from "@/lib/voice";
 
-const CONV_KEY = "tg.genie.conversation";
 const FRIENDLY: Record<string, string> = {
   LLM_UNAVAILABLE: "Genie's language model is unavailable right now. Check your cart and order history before retrying. You can still browse and order from the menus.",
   RATE_LIMITED: "You're sending messages a little fast. Wait a moment and try again.",
@@ -36,14 +36,15 @@ export default function GeniePage() {
   useEffect(() => () => stopSpeaking(), []);
   const talk = () => { if (voice.listening) return voice.stop(); stopSpeaking(); voice.start(lang); };
 
-  // restore the conversation's text (cards are live data and are not replayed)
+  // Bring the chat back, cards included, for an hour after its last message. The server says whose it is and whether it is still there.
   useEffect(() => {
-    if (!me.data) return; const id = sessionStorage.getItem(CONV_KEY);
-    if (!id) { setLoading(false); return; }
-    api.get<{ messages: { role: "user" | "assistant"; text: string }[] }>(`/api/genie/conversations/${id}`)
-      .then((r) => { setConv(id); setMsgs(r.messages.map((m) => (m.role === "user" ? { id: uid(), role: "user" as const, text: m.text } : { ...newAssistant(uid()), text: m.text, done: true }))); })
-      .catch(() => sessionStorage.removeItem(CONV_KEY)).finally(() => setLoading(false));
+    if (!me.data) return; const saved = loadChat();
+    if (!saved) { setLoading(false); return; }
+    api.get<{ messages: { role: "user" | "assistant"; text: string }[] }>(`/api/genie/conversations/${saved.conv}`)
+      .then((r) => { if (!r.messages.length) return forgetChat(); setConv(saved.conv); setMsgs(saved.msgs); })
+      .catch(() => forgetChat()).finally(() => setLoading(false));
   }, [me.data]);
+  useEffect(() => { if (conv && msgs.length && !busy) saveChat(conv, msgs); }, [conv, msgs, busy]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [msgs]);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -57,7 +58,7 @@ export default function GeniePage() {
     const ctl = new AbortController(); abort.current = ctl;
     let cid = conv;
     for await (const e of streamChat({ conversation_id: cid, ...input }, ctl.signal)) {
-      if (e.type === "start") { cid = e.conversation_id; setConv(cid); sessionStorage.setItem(CONV_KEY, cid); continue; }
+      if (e.type === "start") { cid = e.conversation_id; setConv(cid); continue; }
       setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" ? applyEvent(m, e) : m)));
       if (e.type === "cart" || e.type === "preview" || e.type === "order") void qc.invalidateQueries({ queryKey: qk.cart });
       if (e.type === "order") void qc.invalidateQueries({ queryKey: qk.orders });
@@ -70,7 +71,7 @@ export default function GeniePage() {
 
   const submit = () => { const t = text.trim(); if (!t || busy) return; setText(""); void send({ message: t }); };
   const stop = () => { abort.current?.abort(); };
-  const reset = () => { stopSpeaking(); toSpeak.current = null; abort.current?.abort(); sessionStorage.removeItem(CONV_KEY); setConv(undefined); setMsgs([]); setBusy(false); };
+  const reset = () => { stopSpeaking(); toSpeak.current = null; abort.current?.abort(); forgetChat(); setConv(undefined); setMsgs([]); setBusy(false); };
 
   if (me.isLoading) return <Skeleton className="h-96" />;
   if (!me.data) return <Empty icon={<Sparkles />} title="Meet Genie" action={<Link href="/login?next=/genie"><Button>Log in to chat</Button></Link>}>Genie finds food that fits your diet, allergens and budget, then waits for your approval before ordering.</Empty>;
@@ -83,7 +84,7 @@ export default function GeniePage() {
       <header className="flex items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-3xl font-extrabold"><Sparkles className="size-7 text-saffron" aria-hidden />Genie</h1>
-          <p className="mt-1 text-sm text-muted">Ask in your own words. Genie only suggests dishes that pass your safety profile ({me.data.profile.diet === "nonveg" ? "non-veg" : me.data.profile.diet}{me.data.profile.allergens.length ? `, no ${me.data.profile.allergens.join(", ").replaceAll("_", " ")}` : ""}) and never orders without your approval. Delivery and payment are simulated.</p>
+          <p className="mt-1 text-sm text-muted">Ask in your own words. Genie only suggests dishes that pass your safety profile ({me.data.profile.diet === "nonveg" ? "non-veg" : me.data.profile.diet}{me.data.profile.allergens.length ? `, no ${me.data.profile.allergens.join(", ").replaceAll("_", " ")}` : ""}) and never orders without your approval. Delivery and payment are simulated. Your chat stays here for an hour.</p>
         </div>
         {msgs.length > 0 && <Button variant="ghost" onClick={reset} className="shrink-0 whitespace-nowrap">New chat</Button>}
       </header>
@@ -105,7 +106,7 @@ export default function GeniePage() {
             {m.error && <Notice tone="error" title={m.error.code === "LLM_UNAVAILABLE" ? "Genie is unavailable" : "That didn't go through"}>{FRIENDLY[m.error.code] ?? m.error.message}</Notice>}
             {m.offer && <OfferCard offer={m.offer} active={m.id === lastId && !busy} busy={busy} onAnswer={(yes) => void send({ message: yes ? "yes" : "no" })} />}
             {m.candidates && !m.offer && <CandidatesCard results={m.candidates} />}
-            {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send({ action: a })} />}
+            {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send(a === "refresh" ? { message: "Show my order summary again" } : { action: a })} />}
             {m.cart && !m.preview && <CartCard cart={m.cart} />}
             {m.order && <OrderCard order={m.order} />}
             <ToolTimeline tools={m.tools} defaultOpen={!m.done} />

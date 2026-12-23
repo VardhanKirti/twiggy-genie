@@ -3,11 +3,12 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { ModelMessage } from "ai";
 import { buildApp } from "../src/http/app.js";
-import { runTurn, type GenieDeps, type GenieEvent } from "../src/agent/genie.js";
+import { getHistory, runTurn, type GenieDeps, type GenieEvent } from "../src/agent/genie.js";
 import type { LlmClient, Role, StepResult, ToolDef, UsageEntry } from "../src/agent/llm.js";
 import { conversations, orders, restaurants } from "../src/db/schema.js";
 import { mutateCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
+import { getProfile, updateProfile } from "../src/services/profile.js";
 import { updatePreferences } from "../src/services/preferences.js";
 import { parseUsual } from "../src/agent/usual.js";
 import { evalUser, findDish, harness } from "./helpers.js";
@@ -38,9 +39,9 @@ class ScriptedLlm implements LlmClient {
 const call = (name: string, input: Record<string, unknown> = {}, id = `c_${name}_${Math.random().toString(36).slice(2, 7)}`) => ({ id, name, input });
 const route = (route: string, extra: Record<string, unknown> = {}) => ({ route, question: null, wants_cancel: false, reset_constraints: false, quantity: null, budget_is_total: null, constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null }, ...extra });
 
-let app: FastifyInstance; let deps: GenieDeps; let llm: ScriptedLlm; let ctxRef: Awaited<ReturnType<typeof harness>>["ctx"];
+let app: FastifyInstance; let deps: GenieDeps; let llm: ScriptedLlm; let ctxRef: Awaited<ReturnType<typeof harness>>["ctx"]; let advance: (sec: number) => void;
 beforeAll(async () => {
-  const { ctx } = await harness(); ctxRef = ctx;
+  const h = await harness(); const { ctx } = h; ctxRef = ctx; advance = h.advance;
   llm = new ScriptedLlm();
   deps = { ctx, llm: () => llm, mcpUrl: "" };
   app = await buildApp({ ctx, webOrigin: "http://localhost:3000", publicBaseUrl: "http://localhost:3001", production: false, logger: false, genie: deps });
@@ -422,5 +423,53 @@ describe("Genie: 'my usual' comes from the user's own order history", () => {
     const t = await say(u.userId, "get me my usual");
     expect(t.text).toMatch(/switched off/i);
     expect(writes(t)).toHaveLength(0);
+  });
+});
+
+describe("Genie: several good matches are listed, not chosen for the user", () => {
+  const constraints = (query: string) => ({ constraints: { diet: null, allergens_exclude: null, max_budget_inr: 1000, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query } });
+  it("offers numbered options with nothing added, then adds exactly the one picked", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", constraints("fish")); // no specialist step scripted: the list is built by the server
+    const t = await turn(u.userId, { message: "मुझे फिश चाहिए 1000 के अंदर में" });
+    const ids = t.ev("choices")[0]!.dish_ids;
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    expect(t.text).toContain("1. ");
+    expect(t.text).toMatch(/कौन सा जोड़ूँ/);
+    expect(t.ev("candidates")).toHaveLength(1);
+    expect(t.ev("tool").filter((x) => x.name === "add_to_cart")).toHaveLength(0);
+
+    fresh(); llm.forbid = true; // a pick from the list needs no model at all
+    const pick = await turn(u.userId, { conversationId: t.conv, message: "दूसरा वाला" });
+    expect((pick.ev("preview")[0]!.preview as { items: { dish_id: string }[] }).items.map((i) => i.dish_id)).toEqual([ids[1]]);
+    expect(pick.text).not.toContain("Order place karne"); // one language per reply
+    expect(await orderCount(u.userId)).toBe(0);
+
+    // "yes" to a lapsed summary prepares a new one and orders nothing
+    advance(301);
+    fresh(); llm.forbid = true;
+    const late = await turn(u.userId, { conversationId: t.conv, message: "हाँ" });
+    expect(late.ev("preview")).toHaveLength(1);
+    expect(await orderCount(u.userId)).toBe(0);
+    await turn(u.userId, { conversationId: t.conv, message: "हाँ" });
+    expect(await orderCount(u.userId)).toBe(1);
+
+    // the chat is shown for an hour after its last message
+    advance(3599);
+    expect((await getHistory(ctxRef, u.userId, t.conv)).length).toBeGreaterThan(0);
+    advance(1);
+    expect(await getHistory(ctxRef, u.userId, t.conv)).toHaveLength(0);
+  });
+});
+
+describe("profile: the delivery label follows the city", () => {
+  it("drops the old default label the profile form sends back, but keeps an address the user typed", async () => {
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru" });
+    const old = (await getProfile(ctxRef.db, u.userId)).addressLine;
+    expect((await updateProfile(ctxRef, u.userId, { city: "Mumbai", address_line: old })).addressLine).toBe("Mumbai city centre (default delivery point)");
+    expect((await updateProfile(ctxRef, u.userId, { address_line: "12 Marine Drive" })).addressLine).toBe("12 Marine Drive");
+    expect((await updateProfile(ctxRef, u.userId, { diet: "veg" })).addressLine).toBe("12 Marine Drive");
+    expect((await updateProfile(ctxRef, u.userId, { city: "Pune", address_line: "12 Marine Drive" })).addressLine).toBe("Pune city centre (default delivery point)");
   });
 });

@@ -1,7 +1,7 @@
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { ModelMessage } from "ai";
 import { z } from "zod";
-import { agentTurns, conversations, messages } from "../db/schema.js";
+import { agentTurns, conversations, messages, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
@@ -15,7 +15,8 @@ import { isProviderLimit, LlmUnavailableError } from "./llm.js";
 import { costUsd, toolResultMessage, type LlmClient, type Role, type ToolDef } from "./llm.js";
 import { McpSession, type McpResult } from "./mcp-client.js";
 import { CART_SYSTEM, DISCOVERY_SYSTEM, PROMPT_VERSION, ROUTER_SYSTEM, SUPPORT_SYSTEM } from "./prompts.js";
-import { isHinglish, replyHint } from "./language.js";
+import { choiceIndex, pickOptions, wantsOptions, type Option } from "./choices.js";
+import { inUserLanguage, isHinglish, replyHint } from "./language.js";
 import { parseUsual, type UsualDish } from "./usual.js";
 import { mergeConstraints, newState, StateSchema, trimSeen, type Constraints, type GenieState } from "./state.js";
 
@@ -27,6 +28,7 @@ export type GenieEvent =
   | { type: "candidates"; results: unknown }
   | { type: "cart"; cart: unknown }
   | { type: "preview"; preview: unknown }
+  | { type: "choices"; dish_ids: string[] }
   | { type: "offer"; dish_id: string; name: string; restaurant: string; price_inr: number; quantity: number; requested: string | null }
   | { type: "order"; order: unknown }
   | { type: "done"; turn_id: string; route: string; latency_ms: number; first_token_ms: number | null; usage: unknown; cost_usd: number | null; tools: string[]; text: string }
@@ -210,14 +212,23 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (!cartR.ok || !profR.ok) throw new AppError("INTERNAL", "Ordering service unavailable.", {}, 503);
       cartCtx.cart = cartR.data as Record<string, unknown>; cartCtx.profile = profR.data as Record<string, unknown>;
       const cartNow = cartR.data as { version: number; items: unknown[] };
-      if (state.pending && (state.pending.cartVersion !== cartNow.version || new Date(state.pending.expiresAt).getTime() <= ctx.now().getTime())) state.pending = null; // cart changed/expired ⇒ preview is dead
+      const lapsed = !!state.pending && state.pending.cartVersion === cartNow.version && new Date(state.pending.expiresAt).getTime() <= ctx.now().getTime();
+      if (state.pending && (state.pending.cartVersion !== cartNow.version || lapsed)) state.pending = null; // cart changed/expired ⇒ preview is dead
+      // Saying yes to an expired summary never orders: it prepares a new one, re-checked now, that needs its own yes.
+      if (lapsed && (input.action === "approve" || isPureApproval(userText))) {
+        route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
+        const pv = await exec("preview_order", {});
+        if (pv.ok) { capturePreview(pv.data); say(inUserLanguage(userText, "That summary had expired, so I've prepared a fresh one. Nothing is ordered yet — reply \"yes\" to place it.", "Woh summary expire ho gayi thi, isliye nayi bana di hai. Abhi kuch order nahi hua; place karne ke liye \"haan\" bolo.", "वह सारांश पुराना हो गया था, इसलिए नया बना दिया है। अभी कुछ ऑर्डर नहीं हुआ; ऑर्डर करने के लिए \"हाँ\" बोलें।")); }
+        else say(`I couldn't refresh the summary: ${pv.error.message} Nothing was ordered.`);
+        return await finish();
+      }
 
       // ============ deterministic gate: approval / decline (NO LLM involved) ============
       const gate = input.action ? (state.pending ? ({ kind: input.action } as const) : ({ kind: "none" } as const)) : approvalFor(userText, state, ctx.now());
       if (gate.kind === "approve" && state.pending) { route = "checkout"; sink({ type: "route", route, constraints: state.constraints }); await handleApproval(); return await finish(); }
       if (gate.kind === "decline" && state.pending) {
         route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
-        state.pending = null; say(isHinglish(userText) ? "Theek hai, maine kuch order nahi kiya. Aapka cart waisa hi hai; batao kya badalna hai." : "No problem — I haven't placed anything. Your cart is unchanged; tell me what you'd like to change."); return await finish();
+        state.pending = null; say(inUserLanguage(userText, "No problem — I haven't placed anything. Your cart is unchanged; tell me what you'd like to change.", "Theek hai, maine kuch order nahi kiya. Aapka cart waisa hi hai; batao kya badalna hai.", "ठीक है, मैंने कुछ ऑर्डर नहीं किया। आपका कार्ट वैसा ही है; बताइए क्या बदलना है।")); return await finish();
       }
       if (!input.action) state.pending = null; // Intervening questions end the approval exchange.
       if (input.action) { route = "checkout"; say("There's no active order preview to act on. Tell me what you'd like to order."); return await finish(); }
@@ -237,6 +248,19 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         }
         if (isPureDecline(userText)) { route = "order"; sink({ type: "route", route, constraints: state.constraints }); say("No problem, I haven't added anything. Tell me what you'd like instead."); return await finish(); }
         // anything else is a NEW request: the offer is dropped and the message is processed normally below
+      }
+
+      // ============ deterministic gate: a pick from the options listed last turn ============
+      const listed = state.choices; state.choices = null;
+      if (listed) {
+        const at = choiceIndex(userText, listed.dishIds.length);
+        const dishId = at === null ? undefined : listed.dishIds[at];
+        if (dishId && state.seenDishes[dishId]) {
+          route = "order"; sink({ type: "route", route, constraints: state.constraints });
+          pickedIds = [dishId]; trace.push({ type: "choice_picked", dish_id: dishId });
+          await addPicked(dishId, listed.quantity); // no model: the dish is already decided, so none gets a say
+          return await finish();
+        }
       }
 
       // ============ deterministic ambiguity guard ============
@@ -283,6 +307,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       } else if (r.route === "modify_cart") {
         const out = await run("cart", CART_SYSTEM, `${userText}\n\n${contextBlock(cartR.data, profR.data)}`, history, ROLE_TOOLS.cart);
         finalText = out.text;
+      } else if (r.route === "order" && !listed && await offerOptions(r.constraints.query, r.quantity ?? 1)) {
+        return await finish();
       } else {
         // order | browse → discovery first (Gemini, read-only), then cart/checkout (Claude) for orders
         let shortlist: Shortlist | null = null;
@@ -409,6 +435,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (p.requires.length && p.stage === "preview") {
         state.pending = { ...p, stage: "ack" };
         const why = [p.requires.includes("high_value") ? "above ₹2,000" : null, p.requires.includes("default_budget") ? "over your default budget" : null].filter(Boolean).join(" and ");
+        if (/[\u0900-\u097f]/.test(userText)) { say(`इस ऑर्डर का कुल ${inr(p.totalInr)} है, जो सामान्य सीमा से ऊपर है, इसलिए एक और पुष्टि चाहिए। यही ऑर्डर करने के लिए फिर से "हाँ" बोलें, या बताइए क्या बदलना है।`); return; }
         if (isHinglish(userText)) { say(`Is order ka total ${inr(p.totalInr)} hai, jo ${why} hai. Isliye ek aur confirmation chahiye. Exactly yahi order place karne ke liye phir se "haan" bolo (ya Approve dabao), ya batao kya badalna hai.`); return; }
         say(`This order totals ${inr(p.totalInr)}, which is ${why}. Because of that I need a second, explicit confirmation. Reply "yes" again (or tap Approve) to place exactly this ${inr(p.totalInr)} order, or tell me what to change.`);
         return;
@@ -420,6 +447,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (r.ok) {
         lastOrder = r.data; state.pending = null; state.focusDishIds = [];
         const o = r.data as { total_inr: number; eta_minutes: number; restaurant: { name: string } };
+        if (/[\u0900-\u097f]/.test(userText)) { say(`${o.restaurant.name} से आपका ऑर्डर हो गया है — ${inr(o.total_inr)}, लगभग ${o.eta_minutes} min में डिलीवरी। यह डेमो ऑर्डर है: असली खाना या भुगतान नहीं।`); return; }
         if (isHinglish(userText)) { say(`${o.restaurant.name} se aapka order place ho gaya — ${inr(o.total_inr)}, lagbhag ${o.eta_minutes} min mein delivery. Yeh simulated demo order hai: asli khana ya payment nahi. Live status neeche dikhega.`); return; }
         say(`Order placed with ${o.restaurant.name} — ${inr(o.total_inr)}, estimated delivery in about ${o.eta_minutes} minutes. This is a simulated demo order: no real food or payment. Live status updates will appear below.`);
         return;
@@ -436,6 +464,37 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       say(`I couldn't place the order: ${r.error.message} Nothing was charged or ordered, and your cart is preserved.`);
     }
 
+    /** Several good matches for a named dish: list them and wait. False when there is nothing to choose between. */
+    async function offerOptions(query: string | null, quantity: number): Promise<boolean> {
+      if (!query) return false;
+      const names = await ctx.db.selectDistinct({ name: restaurants.name }).from(restaurants);
+      if (!wantsOptions(userText, names.map((n) => n.name))) return false;
+      const found = await exec("search_restaurants", { query, limit: 20 });
+      if (!found.ok) return false;
+      const options = pickOptions((found.data as { results: Parameters<typeof pickOptions>[0] }).results, query, (state.constraints.maxTotalInr ?? Infinity) / quantity);
+      if (options.length < 2) return false;
+      pickedIds = options.map((o) => o.dish_id);
+      state.choices = { dishIds: pickedIds, quantity };
+      trace.push({ type: "options_offered", query, dish_ids: pickedIds });
+      sink({ type: "choices", dish_ids: pickedIds });
+      const list = options.map((o: Option, i) => `${i + 1}. ${o.name} — ${o.restaurant}, ${inr(o.price_inr)}, ${o.rating}★${o.eta_minutes != null ? `, ${o.eta_minutes} min` : ""}`).join("\n");
+      say(`${inUserLanguage(userText, "Here are your best options:", "Yeh rahe aapke best options:", "ये रहे आपके अच्छे विकल्प:")}\n${list}\n${inUserLanguage(userText, "Which one should I add? Reply with its number. Nothing has been added yet.", "Kaunsa add karun? Number bolo. Abhi kuch add nahi hua hai.", "कौन सा जोड़ूँ? उसका नंबर बताइए। अभी कुछ नहीं जोड़ा है।")}`);
+      return true;
+    }
+
+    /** Add the dish the user picked from the list and prepare its summary; every safety rule still runs inside the tools. */
+    async function addPicked(dishId: string, quantity: number) {
+      const d = state.seenDishes[dishId]!;
+      const added = await exec("add_to_cart", { dish_id: dishId, quantity });
+      if (!added.ok) { say(`${inUserLanguage(userText, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
+      const pv = await exec("preview_order", {});
+      const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data;
+      if (!pv.ok) { say(`${inUserLanguage(userText, "Added to your cart, but I couldn't prepare the summary. Nothing was ordered.", "Cart mein add ho gaya, lekin summary nahi ban payi. Kuch order nahi hua.", "कार्ट में जुड़ गया, लेकिन सारांश नहीं बन पाया। कुछ ऑर्डर नहीं हुआ।")} ${pv.error.message}`); return; }
+      capturePreview(pv.data);
+      const what = `${quantity} × ${d.name}, ${inr(Number(pv.data.total_inr))}`;
+      say(inUserLanguage(userText, `Added ${what}. The summary is below; reply "yes" to place it, or tell me what to change.`, `${what} add kar diya. Summary neeche hai; order karne ke liye "haan" bolo, ya batao kya badalna hai.`, `${what} जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`));
+    }
+
     /** "My usual" answered from real order history. Returns false when the request says more than that, so the specialists handle it. */
     async function handleUsual(route: string, quantity: number | null): Promise<boolean> {
       const profile = cartCtx.profile as { usual_dishes?: UsualDish[]; past_orders?: number; history_enabled?: boolean };
@@ -444,7 +503,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (!req) return false;
       delete state.constraints.query; // the phrase is not a food search term and must not filter the next turn
       if (profile.history_enabled === false) { say("Order-history memory is switched off in your Profile, so I don't know your usual. Turn it on, or tell me what you'd like."); return true; }
-      if (!profile.past_orders) { say(isHinglish(userText) ? "Abhi aapka koi purana order nahi hai, isliye repeat karne ke liye usual nahi hai. Maine kuch add nahi kiya. Batao, kya khane ka mann hai?" : "You don't have any past orders yet, so there's no usual for me to repeat. I haven't added anything. Tell me what you're in the mood for."); return true; }
+      if (!profile.past_orders) { say(inUserLanguage(userText, "You don't have any past orders yet, so there's no usual for me to repeat. I haven't added anything. Tell me what you're in the mood for.", "Abhi aapka koi purana order nahi hai, isliye repeat karne ke liye usual nahi hai. Maine kuch add nahi kiya. Batao, kya khane ka mann hai?", "अभी आपका कोई पुराना ऑर्डर नहीं है, इसलिए दोहराने के लिए कुछ नहीं है। मैंने कुछ नहीं जोड़ा। बताइए, क्या खाने का मन है?")); return true; }
       if (!req.plain) return false;
       if (req.from && !req.matched.size) {
         const known = [...new Set(history.map((d) => d.restaurant))].slice(0, 3).join(", ");
@@ -459,6 +518,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (!pv.ok) { say(`I added ${usual.name} to your cart, but couldn't prepare the summary: ${pv.error.message} Nothing was ordered.`); return true; }
       capturePreview(pv.data);
       const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data;
+      if (/[\u0900-\u097f]/.test(userText)) { say(`${usual.restaurant} से आपका usual ${usual.name} है, मैंने जोड़कर सारांश बना दिया है (कुल ${inr(Number(pv.data.total_inr))})। ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`); return true; }
       if (isHinglish(userText)) { say(`${usual.restaurant} se aapka usual ${usual.name} hai, maine add karke summary bana di hai (total ${inr(Number(pv.data.total_inr))}). Order place karne ke liye "haan" bolo, ya batao kya badalna hai.`); return true; }
       say(`Your usual from ${usual.restaurant} is ${usual.name}, so I've added it and prepared the summary (total ${inr(Number(pv.data.total_inr))}). Reply "yes" to place this order, or tell me what to change.`);
       return true;
@@ -473,8 +533,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (gi.length || ci.length) {
         trace.push({ type: "guard", grounding: gi, claims: ci, blocked_text: text.slice(0, 300) });
         finalText = fallbackText();
-      } else if (state.pending && !/approve|yes|confirm|haan|हाँ|हां/i.test(text)) {
-        finalText = `${text}${text ? " " : ""}${isHinglish(userText) ? 'Order place karne ke liye "haan" bolo, ya batao kya badalna hai.' : 'Reply "yes" to place this order, or tell me what to change.'}`.trim();
+      } else if (state.pending && !/approve|yes|confirm|haan|हाँ|हां|पुष्टि|कन्फर्म/i.test(text)) {
+        finalText = `${text}${text ? " " : ""}${inUserLanguage(userText, 'Reply "yes" to place this order, or tell me what to change.', 'Order place karne ke liye "haan" bolo, ya batao kya badalna hai.', 'ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।')}`.trim();
       } else finalText = text || fallbackText();
       emitText(finalText);
     }
@@ -608,8 +668,11 @@ function summarize(name: string, d: Record<string, unknown>): string {
   }
 }
 
+/** A chat stays on screen for an hour after its last message. The rows themselves go with the account at the retention purge. */
+export const CHAT_VISIBLE_MS = 3_600_000;
 export async function getHistory(ctx: Ctx, userId: string, conversationId: string) {
-  const [c] = await ctx.db.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId))).limit(1);
+  const [c] = await ctx.db.select({ id: conversations.id, updatedAt: conversations.updatedAt }).from(conversations).where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId))).limit(1);
   if (!c) throw new AppError("NOT_FOUND", "Conversation not found.", {}, 404);
+  if (ctx.now().getTime() - c.updatedAt.getTime() >= CHAT_VISIBLE_MS) return [];
   return ctx.db.select({ role: messages.role, text: messages.text, at: messages.at }).from(messages).where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.seq));
 }

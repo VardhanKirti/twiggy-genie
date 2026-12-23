@@ -8,4 +8,7 @@ export function replyHint(text: string): string {
   if (/[\u0900-\u097f]/.test(text)) return "\nWrite your reply to the user in Hindi (Devanagari script).";
   return HINGLISH.test(text) ? "\nWrite your reply to the user in Hinglish (Hindi in Roman script), not in English." : "";
 }
+/** One fixed, server-written reply in the script and style the user wrote in. */
+export const inUserLanguage = (said: string, english: string, hinglish: string, hindi: string): string =>
+  /[\u0900-\u097f]/.test(said) ? hindi : HINGLISH.test(said) ? hinglish : english;
 export const isHinglish = (text: string): boolean => /[\u0900-\u097f]/.test(text) || HINGLISH.test(text);

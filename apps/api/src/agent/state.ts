@@ -31,6 +31,8 @@ export const StateSchema = z.object({
   pending: PendingSchema.nullable().default(null),
   /** A closest-safe alternative Genie has OFFERED but not added. Only a whole-message "yes" next turn accepts it. */
   offer: z.object({ dishId: z.string(), quantity: z.number().int().min(1).max(25), requested: z.string().nullable() }).nullable().default(null),
+  /** Numbered options Genie listed last turn and is waiting on; "the second one" picks from these. */
+  choices: z.object({ dishIds: z.array(z.string()).max(5), quantity: z.number().int().min(1).max(25) }).nullable().default(null),
   lastOrderId: z.string().nullable().default(null),
   turn: z.number().int().default(0),
 });

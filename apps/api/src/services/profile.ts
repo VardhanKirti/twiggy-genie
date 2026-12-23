@@ -8,6 +8,7 @@ import { rupeesToPaise } from "@twiggy/core";
 import { resolveAddress, type ProfileInput } from "./auth.js";
 
 export type ProfileRow = typeof profiles.$inferSelect;
+const GENERATED = " city centre (default delivery point)";
 
 export async function getProfile(db: Db, userId: string): Promise<ProfileRow> {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
@@ -41,11 +42,15 @@ export async function updateProfile(ctx: Ctx, userId: string, patch: { [K in key
     const cur = await lockedProfile(tx, userId);
     const city = patch.city ?? cur.city;
     const cityChanged = patch.city !== undefined && patch.city !== cur.city;
+    // The profile form sends the address back unchanged. An old city's address, or a generated default label, must not follow the user.
+    const sent = patch.address_line !== undefined && (patch.address_line.endsWith(GENERATED) || (cityChanged && patch.address_line === cur.addressLine))
+      ? undefined : patch.address_line;
+    const keep = cityChanged || cur.addressLine.endsWith(GENERATED) ? undefined : cur.addressLine;
     const addr = resolveAddress({
       city: city as never,
       ...(patch.lat !== undefined ? { lat: patch.lat } : cityChanged ? {} : { lat: cur.lat }),
       ...(patch.lng !== undefined ? { lng: patch.lng } : cityChanged ? {} : { lng: cur.lng }),
-      ...(patch.address_line !== undefined ? { address_line: patch.address_line } : cityChanged ? {} : { address_line: cur.addressLine }),
+      ...(sent !== undefined ? { address_line: sent } : keep !== undefined ? { address_line: keep } : {}),
     });
     const [row] = await tx.update(profiles).set({
       diet: patch.diet ?? cur.diet,

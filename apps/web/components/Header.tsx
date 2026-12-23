@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCartUi } from "@/app/providers";
 import { api } from "@/lib/api";
+import { forgetChat } from "@/lib/chat-store";
 import { useActiveGroup, useCart, useGroupLive, useMe } from "@/lib/hooks";
 import { Wordmark } from "./Logo";
 import { Button } from "./ui";
@@ -40,7 +41,7 @@ export default function Header() {
               {count > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-5 place-items-center rounded-full bg-saffron px-1.5 text-xs font-bold text-ink ring-2 ring-cream sm:static sm:ring-0" aria-hidden>{count}</span>}
             </button>
             <button type="button" aria-label="Log out" title="Log out" className="hidden size-11 shrink-0 place-items-center rounded-xl hover:bg-sage/70 sm:grid"
-              onClick={async () => { await api.post("/api/auth/logout"); qc.clear(); router.push("/"); router.refresh(); }}><LogOut className="size-5" aria-hidden /></button>
+              onClick={async () => { await api.post("/api/auth/logout"); forgetChat(); qc.clear(); router.push("/"); router.refresh(); }}><LogOut className="size-5" aria-hidden /></button>
           </>
         ) : me.isLoading ? null : (
           <>

@@ -6,7 +6,7 @@ MCP-powered, agentic food ordering for Indian cities. **Status: commerce, MCP, w
 
 | What | Address |
 |---|---|
-| Web app | https://twiggy-web-670b.onrender.com |
+| Web app | https://twiggy-genie-indol-three.vercel.app |
 | MCP endpoint (Streamable HTTP, bearer token) | https://twiggy-api-7oay.onrender.com/mcp |
 | Test token | `POST https://twiggy-api-7oay.onrender.com/api/eval/token` |
 | Health | https://twiggy-api-7oay.onrender.com/ready |

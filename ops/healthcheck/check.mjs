@@ -6,7 +6,7 @@
 // Exit code 0 = all checks passed, 1 = at least one failed.
 const API = (process.env.API_URL || "https://twiggy-api-7oay.onrender.com").replace(/\/+$/, "");
 const WEB = (process.env.WEB_URL || "https://twiggy-genie-indol-three.vercel.app").replace(/\/+$/, "");
-const KEEPALIVE = process.env.KEEPALIVE_URL || ""; // optional: your twiggy-keepalive workers.dev address
+const KEEPALIVE = process.env.KEEPALIVE_URL ?? "https://twiggy-keepalive.greywraith59.workers.dev/"; // set KEEPALIVE_URL="" to skip
 const REQUIRED = ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"];
 
 const results = [];

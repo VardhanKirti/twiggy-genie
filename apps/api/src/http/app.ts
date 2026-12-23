@@ -25,7 +25,24 @@ import { openMeteo, recommendNow, type WeatherProvider } from "../services/recom
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
 import { buildOpenApi, toOpenApiPath } from "./openapi.js";
 
-export interface AppOptions { ctx: Ctx; webOrigin: string; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider; rateLimitMax?: number }
+/** Strip a trailing slash and lower-case scheme/host so "https://App.example.com/" equals "https://app.example.com". */
+export function normOrigin(v: string): string { try { return new URL(v).origin.toLowerCase(); } catch { return v.trim().replace(/\/+$/, "").toLowerCase(); } }
+
+/**
+ * Is this browser Origin allowed to make a state-changing call with the session cookie?
+ * Yes when it is the configured web/API origin, an explicitly allowed origin, or the very host the request was proxied through
+ * (so a Codespace, preview URL or custom domain in front of the web proxy works without a second setting).
+ * Defence in depth only: the cookie is SameSite=Lax, the CSRF header forces a CORS preflight, and CORS allows only the configured origin.
+ */
+export function originAllowed(origin: string | undefined, o: { webOrigin: string; publicBaseUrl: string; allowedOrigins?: string[] }, forwardedHost?: string | string[]): boolean {
+  if (!origin) return true; // non-browser client: the CSRF header and cookie rules still apply
+  const got = normOrigin(origin);
+  if ([o.webOrigin, o.publicBaseUrl, ...(o.allowedOrigins ?? [])].some((x) => normOrigin(x) === got)) return true;
+  const fh = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost)?.split(",")[0]?.trim().toLowerCase();
+  try { return !!fh && new URL(origin).host.toLowerCase() === fh; } catch { return false; }
+}
+
+export interface AppOptions { ctx: Ctx; webOrigin: string; allowedOrigins?: string[]; publicBaseUrl: string; production: boolean; logger?: boolean; genie?: GenieDeps; weather?: WeatherProvider; rateLimitMax?: number }
 const COOKIE = "tg_session";
 
 declare module "fastify" { interface FastifyInstance { routeTable: string[] } }
@@ -42,7 +59,7 @@ export async function buildApp(o: AppOptions) {
   const routeTable: string[] = [];
   app.addHook("onRoute", (r) => { for (const m of ([] as string[]).concat(r.method as string | string[])) if (m !== "HEAD" && m !== "OPTIONS") routeTable.push(`${m} ${toOpenApiPath(r.url)}`); });
   app.decorate("routeTable", routeTable);
-  await app.register(cors, { origin: [o.webOrigin], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
+  await app.register(cors, { origin: [o.webOrigin, ...(o.allowedOrigins ?? [])], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
   await app.register(cookie);
   await app.register(rateLimit, { global: true, max: o.rateLimitMax ?? 1200, timeWindow: "1 minute" });
 
@@ -69,7 +86,7 @@ export async function buildApp(o: AppOptions) {
       if (uid) {
         if (req.method !== "GET" && req.method !== "HEAD") {
           const origin = req.headers.origin;
-          if (req.headers["x-twiggy-csrf"] !== "1" || (origin && origin !== o.webOrigin && origin !== o.publicBaseUrl))
+          if (req.headers["x-twiggy-csrf"] !== "1" || !originAllowed(origin, o, req.headers["x-forwarded-host"]))
             throw new AppError("FORBIDDEN", "CSRF check failed.", {}, 403);
         }
         return uid;

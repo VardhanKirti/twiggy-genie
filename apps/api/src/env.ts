@@ -32,6 +32,8 @@ const Env = z.object({
   PORT: z.coerce.number().int().default(3001),
   PUBLIC_BASE_URL: z.string().default("http://localhost:3001"),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
+  /** Extra browser origins allowed to make state-changing calls (comma separated), e.g. a custom domain. */
+  ALLOWED_ORIGINS: z.string().default(""),
   SIM_SPEED: z.coerce.number().positive().default(1),
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   NODE_ENV: z.string().default("development"),

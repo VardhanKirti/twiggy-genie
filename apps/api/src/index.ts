@@ -14,7 +14,7 @@ const rep = await seed(h.db); // idempotent; guarantees the catalogue exists
 const ctx = systemCtx(h.db, { simSpeed: env.SIM_SPEED, confirmationTtlSeconds: env.CONFIRMATION_TTL_SECONDS });
 const llmCfg = llmConfigFromEnv();
 const genie = { ctx, withConversationLock: h.withConversationLock, llm: () => new AiSdkLlm(llmCfg), mcpUrl: process.env.AGENT_MCP_URL ?? `http://127.0.0.1:${env.PORT}/mcp` };
-const app = await buildApp({ ctx, webOrigin: env.WEB_ORIGIN, publicBaseUrl: env.PUBLIC_BASE_URL, production: env.NODE_ENV === "production", genie });
+const app = await buildApp({ ctx, webOrigin: env.WEB_ORIGIN, allowedOrigins: env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean), publicBaseUrl: env.PUBLIC_BASE_URL, production: env.NODE_ENV === "production", genie });
 
 // Durable simulator worker: state lives in the DB, so a restart simply resumes (overdue steps are caught up).
 let running = false;

@@ -12,7 +12,7 @@ import { inr } from "@/lib/format";
 const field = "mt-1 min-h-11 w-full rounded-xl border border-line bg-paper px-3 text-base";
 const toggle = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 
-function SafetyForm({ profile }: { profile: Profile }) {
+function SafetyForm({ profile, onSaved }: { profile: Profile; onSaved: () => void }) {
   const qc = useQueryClient();
   const [diet, setDiet] = useState(profile.diet);
   const known = profile.allergens.filter((a) => (ALLERGENS as readonly string[]).includes(a));
@@ -20,7 +20,7 @@ function SafetyForm({ profile }: { profile: Profile }) {
   const [other, setOther] = useState(profile.allergens.filter((a) => !known.includes(a)).join(", "));
   const save = useMutation({
     mutationFn: (b: Record<string, unknown>) => api.patch<Profile>("/api/profile", b),
-    onSuccess: async () => { await qc.invalidateQueries({ queryKey: qk.me }); await qc.invalidateQueries({ queryKey: qk.cart }); qc.removeQueries({ queryKey: ["menu"] }); qc.removeQueries({ queryKey: ["dish-search"] }); },
+    onSuccess: async () => { onSaved(); await qc.invalidateQueries({ queryKey: qk.me }); await qc.invalidateQueries({ queryKey: qk.cart }); qc.removeQueries({ queryKey: ["menu"] }); qc.removeQueries({ queryKey: ["dish-search"] }); },
   });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const f = new FormData(e.currentTarget); const budget = String(f.get("budget") ?? "").trim(); const addr = String(f.get("address") ?? "").trim();
@@ -29,7 +29,6 @@ function SafetyForm({ profile }: { profile: Profile }) {
   return (
     <form onSubmit={submit} className="space-y-5 rounded-card border border-line bg-paper p-6 shadow-card">
       <div><h2 className="flex items-center gap-2 text-xl font-bold"><Lock className="size-5 text-leaf" aria-hidden />Safety rules</h2><p className="text-sm text-muted">Enforced by the server on every cart change, preview and order. Nobody, including Genie, can weaken them.</p></div>
-      {save.isSuccess && <Notice tone="ok" title="Saved">Your menus and cart checks now use these rules.</Notice>}
       {save.isError && <Notice tone="error" title="Couldn't save">{(save.error as Error).message}</Notice>}
       <fieldset><legend className="text-sm font-semibold">Diet</legend>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">{DIETS.map((d) => (
@@ -83,12 +82,15 @@ function PreferencesCard({ prefs }: { prefs: Preferences }) {
 
 export default function ProfilePage() {
   const me = useMe(); const prefs = usePreferences(!!me.data); const qc = useQueryClient(); const router = useRouter();
+  // The form below is rebuilt when the saved profile changes, so the confirmation must live outside it or it would vanish instantly.
+  const [savedAt, setSavedAt] = useState<number | null>(null);
   if (me.isLoading) return <div className="mx-auto max-w-2xl space-y-6"><h1 className="text-3xl font-extrabold">Profile</h1><Skeleton className="h-[46rem]" /><Skeleton className="h-[34rem]" /></div>;
   if (!me.data) return <Empty icon={<Lock />} title="Log in to manage your profile" action={<Link href="/login?next=/profile"><Button>Log in</Button></Link>} />;
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <h1 className="text-3xl font-extrabold">Profile</h1>
-      <SafetyForm key={JSON.stringify(me.data.profile)} profile={me.data.profile} />
+      {savedAt && <div role="status"><Notice tone="ok" title="Saved">Your menus, Constraint Passport and cart checks now use these rules.</Notice></div>}
+      <SafetyForm key={JSON.stringify(me.data.profile)} profile={me.data.profile} onSaved={() => { setSavedAt(Date.now()); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       {prefs.data ? <PreferencesCard prefs={prefs.data} /> : <Skeleton className="h-[34rem]" />}
       <Button variant="secondary" className="w-full sm:hidden" onClick={async () => { await api.post("/api/auth/logout"); qc.clear(); router.push("/"); router.refresh(); }}><LogOut className="size-4" aria-hidden />Log out</Button>
       <p className="text-center text-sm text-muted"><Link href="/orders" className="inline-flex min-h-11 items-center gap-1 font-semibold text-leaf hover:underline"><History className="size-4" aria-hidden />View order history</Link></p>

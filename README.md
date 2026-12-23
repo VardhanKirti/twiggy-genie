@@ -2,6 +2,23 @@
 
 MCP-powered, agentic food ordering for Indian cities. **Status: local commerce, MCP, web and agent implemented. Public deployment and the current agent release gate remain open.** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
 
+## Live deployment
+
+| What | Address |
+|---|---|
+| Web app | https://twiggy-web-670b.onrender.com |
+| MCP endpoint (Streamable HTTP, bearer token) | https://twiggy-api-7oay.onrender.com/mcp |
+| Test token | `POST https://twiggy-api-7oay.onrender.com/api/eval/token` |
+| Health | https://twiggy-api-7oay.onrender.com/ready |
+
+```bash
+curl -s -X POST https://twiggy-api-7oay.onrender.com/api/eval/token -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# then call https://twiggy-api-7oay.onrender.com/mcp with  Authorization: Bearer <token>
+```
+
+> **Free hosting:** the services sleep after about 15 minutes idle, so the first request after a pause can take about a minute. Retry once. Delivery and payment are simulated; no real food is ordered.
+
 > Deploying? See [DEPLOY.md](DEPLOY.md) (Render + Neon, or one small server with Docker; about 30 minutes).
 
 ## Release evidence

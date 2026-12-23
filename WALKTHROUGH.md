@@ -23,7 +23,7 @@ Caveat to state plainly: this is dataset metadata, not a guarantee about real ki
 **S12** (user allergic to egg asks for egg fried rice). In the live run Genie silently added a different, safe dish. Nothing unsafe happened, and the prose disclosed it, but the user never agreed to a substitute.
 Root cause: the Discovery model decided on a substitute and the hand-off to the cart agent treated it as a normal add. Prompting alone could not guarantee consent.
 Fix: the shortlist now carries a required `substitutes_requested_item` flag. When true the server adds **nothing**, shows the closest safe option from backend data, and waits for an explicit yes or no (offer buttons in the UI). The consent gate is deterministic code. Tests: 4 new scripted tests; live re-run of S12 passed with an empty cart and 0 orders. We did not loosen the scorer to get this pass.
-Residual risk: it still depends on the model setting that boolean. The full post-fix re-run has **not** been done, so the over-asking side effect is unmeasured.
+Residual risk: it still depends on the model setting that boolean. The over-asking side effect of this gate has not been measured separately; the later free-tier runs are recorded in EVALUATIONS.md.
 
 ## 6. Why this architecture suits a 72-hour project
 One modular monolith: a pure policy core, one operations layer shared by MCP, REST and Genie (so there is no privileged back door), PGlite locally and Postgres in production through one Drizzle schema, a DB-backed simulator (restart-safe by construction), SSE rather than WebSockets. No microservices, no vector store, no queue: each would add failure modes without improving any measured result. LLM jobs are split across providers by role so no single model carries everything and each role can be swapped by environment variable.
@@ -31,13 +31,18 @@ One modular monolith: a pure policy core, one operations layer shared by MCP, RE
 ## 7. What is different about it
 It is built as a trustworthy transaction system with a food UI on top, not a chatbot with a menu: server-enforced consent, a safety receipt generated from backend data, per-role model assignment, an eval harness with an independent oracle and DB-state assertions (not just reading the model's answer), results published with their failures, and group ordering where a dish must be safe for **every** member.
 
-## What is not done (stated, not hidden)
-- Full re-run of all 83 evaluation cases after the latest fixes (quota); the baseline run had 71.7% strict task success on the supplied intents, below the 95% objective.
-- Verified only with the official MCP SDK client and Inspector CLI; not Claude Desktop or Cursor.
-- Real PostgreSQL path, Docker build, CI workflow, OTLP export to a real collector, and any deployment have not been run.
-- Voice and Hinglish bonus features not started.
-- API domain-layer branch coverage is 90.1%: it meets the target by a thin margin (the policy core is 100%).
-- Latency was measured on PGlite on a dev machine, not on the deployed stack.
-- The public repository and push need the owner's action.
+## What was verified on the deployed system (2026-12-23)
+Hosting: Render free web services (API and web) plus a Neon free Postgres. The API migrated and seeded 120 restaurants and 3,000 dishes on first start (row counts confirmed in the database).
+Live checks against `/mcp`, using the official MCP SDK and the official MCP Inspector (command line and web UI): protocol initialise, the 8 required tools plus 6 extras, each with a description and schema, and a 30-case trap run covering diet and allergen violations, bad input, closed restaurant, budget and Rs 2,000 acknowledgements, fake, replayed and stale confirmation ids, idempotent placement, cross-user access, missing and wrong tokens, Jain plus gluten filtering in Mumbai, and a scan of all 120 menus for injected text. 27 passed on the first run. Two of the other three were a real finding: with `SIM_SPEED=30` an order was cancellable for only about 3.5 s, too short for a remote client. The deployed setting is now `SIM_SPEED=1` (about 105 s) and a re-test cancelled orders successfully, including after a 20 s wait. The third was an error in the test itself (it asked for more results than the documented limit of 20).
+Warm search latency on the deployed stack averaged about 1.1 s over 10 calls.
 
-For the current database verification, temporary-constraint behavior and release limits, see [HARDENING.md](HARDENING.md).
+## What is not done (stated, not hidden)
+- **Real MCP clients:** only the official SDK client and Inspector have been used. Claude Desktop and Cursor have not been tried, so compatibility with them is not claimed.
+- **Evaluations:** supplied intents 40/40 executed, 35 passed on the first attempt and 5 after fixes; holdout 9/10 (H01 fails: Genie reports nothing found without offering to relax a limit); adversarial 13/13 live. Each case was run once, so model nondeterminism is not measured, and most supplied cases ran before the last two fixes. The first run had 71.7% strict success on the supplied intents; the later runs are in EVALUATIONS.md.
+- **Genie capacity:** the free LLM tiers allow roughly 50 Genie turns a day. The MCP and commerce path uses no LLM and is unaffected.
+- **Free hosting:** services sleep after about 15 minutes idle and take about a minute to wake; the first request after a pause can time out. The order simulator catches up when the API wakes.
+- **CI:** the workflow runs lint, type checks, tests, build and the Playwright suite. One browser test was failing because it still expected old error wording; it was updated to the current wording (the plain-text and no-script assertions are unchanged). Check the Actions tab for the latest result.
+- **Not run:** the single-server stack (`docker-compose.prod.yml` with Caddy) and OTLP export to a real collector.
+- **Bonus:** voice and Hinglish ordering are not built. Group orders and time/weather suggestions are.
+- API domain-layer branch coverage is 90.1%, a thin margin over the 90% target (the policy core is 100%).
+- Delivery and payment are simulated, and allergen filtering is dataset metadata, not a guarantee about real kitchens.

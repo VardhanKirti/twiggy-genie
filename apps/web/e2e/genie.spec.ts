@@ -95,12 +95,12 @@ test.describe("Genie chat UI (scripted stream)", () => {
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
   });
 
-  test("model-unavailable errors say nothing was changed; untrusted text is rendered as plain text", async ({ page, context }) => {
+  test("model-unavailable errors tell the user to check cart and orders; untrusted text is rendered as plain text", async ({ page, context }) => {
     await signUp(context, { diet: "nonveg", allergens: [] });
     await mockGenie(page, [sse([{ type: "start", conversation_id: "conv_y", turn_id: "t" }, { type: "text", delta: "<img src=x onerror=window.__pwned=1><b>bold</b>" }, { type: "error", code: "LLM_UNAVAILABLE", message: "x" }])]);
     await page.goto("/genie");
     await page.getByRole("button", { name: /Where is my order/ }).click();
-    await expect(page.locator("[role=alert]", { hasText: "Nothing was changed" })).toBeVisible();
+    await expect(page.locator("[role=alert]", { hasText: "Check your cart and order history before retrying" })).toBeVisible();
     await expect(page.getByText("<img src=x onerror=window.__pwned=1><b>bold</b>")).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
     expect(await page.locator("article b").count()).toBe(0);

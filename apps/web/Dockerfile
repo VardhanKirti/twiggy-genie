@@ -17,4 +17,4 @@ RUN pnpm exec next build
 ENV NODE_ENV=production
 EXPOSE 3000
 USER node
-CMD ["pnpm", "exec", "next", "start", "-p", "3000"]
+CMD ["node_modules/.bin/next", "start", "-p", "3000"]

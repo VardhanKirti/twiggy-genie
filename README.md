@@ -2,6 +2,8 @@
 
 MCP-powered, agentic food ordering for Indian cities. **Status: local commerce, MCP, web and agent implemented. Public deployment and the current agent release gate remain open.** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
 
+> Deploying? See [DEPLOY.md](DEPLOY.md) (Render + Neon, about 30 minutes, uses `render.yaml`).
+
 ## Release evidence
 
 The full historical baseline covered 40/40 supplied intents at 71.7% strict success. The newer provider-chain subset passed 8/8 scored runs, with four infrastructure exclusions. Recorded cost is unavailable. The current 95% objective remains open. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.

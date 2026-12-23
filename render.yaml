@@ -1,0 +1,28 @@
+# Render Blueprint: New > Blueprint > pick this repo. Fill the values marked "sync: false" when prompted.
+# Starter instances do not sleep (free ones do, and the first request after idle takes about a minute).
+services:
+  - type: web
+    name: twiggy-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /ready
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: SIM_SPEED, value: "30" }          # 30 = accelerated order lifecycle for demos; use 1 for realistic timing
+      - { key: DATABASE_URL, sync: false }       # Neon / Render Postgres connection string
+      - { key: PUBLIC_BASE_URL, sync: false }    # this service's own public URL, e.g. https://twiggy-api.onrender.com
+      - { key: WEB_ORIGIN, sync: false }         # the web service's public URL
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: OPENROUTER_API_KEY, sync: false }
+      - { key: KILO_API_KEY, sync: false }
+  - type: web
+    name: twiggy-web
+    runtime: docker
+    dockerfilePath: ./apps/web/Dockerfile
+    dockerContext: .
+    plan: starter
+    envVars:
+      - { key: API_ORIGIN, sync: false }         # the API service's public URL (baked in at build time)

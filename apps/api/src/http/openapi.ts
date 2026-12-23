@@ -17,6 +17,7 @@ const jsonOut = (s: z.ZodType) => z.toJSONSchema(s, { io: "output", unrepresenta
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", additionalProperties: false, properties, ...(required.length ? { required } : {}) });
 
 const ROUTES: Route[] = [
+  { m: "get", p: "/", tag: "Ops", sum: "API landing page: where the MCP endpoint is and how to get a test token", auth: "none" },
   { m: "get", p: "/health", tag: "Ops", sum: "Liveness probe", auth: "none" },
   { m: "get", p: "/ready", tag: "Ops", sum: "Readiness probe (database reachable and dataset seeded); 503 when unavailable", auth: "none" },
   { m: "get", p: "/openapi.json", tag: "Ops", sum: "This document", auth: "none" },

@@ -101,6 +101,13 @@ export async function buildApp(o: AppOptions) {
   };
 
   // ---- health ----
+  app.get("/", async () => ({
+    name: "Twiggy Genie API", status: "ok",
+    mcp: { endpoint: `${o.publicBaseUrl.replace(/\/+$/, "")}/mcp`, transport: "Streamable HTTP", auth: "Authorization: Bearer <token>" },
+    get_a_test_token: { method: "POST", path: "/api/eval/token", body: { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }, returns: { token: "..." } },
+    docs: { openapi: "/openapi.json", health: "/health", ready: "/ready" },
+    note: "Demo platform: delivery and payment are simulated.",
+  }));
   app.get("/health", async () => ({ status: "ok" }));
   const openApiDoc = buildOpenApi({ publicBaseUrl: o.publicBaseUrl });
   app.get("/openapi.json", async () => openApiDoc);

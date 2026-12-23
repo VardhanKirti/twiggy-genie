@@ -71,3 +71,13 @@ describe("a saved diet really filters what the user sees (no mix of veg / non-ve
     const jain = await diets(cookie, ""); expect(jain.size).toBeGreaterThan(0); for (const d of jain) expect(d).toBe("veg+jain");
   });
 });
+
+describe("API root page", () => {
+  it("explains where the MCP endpoint is instead of a bare 404", async () => {
+    const r = await app.inject({ method: "GET", url: "/" });
+    expect(r.statusCode).toBe(200);
+    const j = r.json(); expect(j.mcp.endpoint).toBe("http://localhost:3001/mcp"); expect(j.get_a_test_token.path).toBe("/api/eval/token");
+    expect(JSON.stringify(j)).not.toMatch(/secret|key|password/i);
+    expect((await app.inject({ method: "GET", url: j.docs.openapi })).statusCode).toBe(200);
+  });
+});

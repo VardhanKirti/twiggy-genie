@@ -5,7 +5,7 @@ import { sha256 } from "../src/lib/ids.js";
 import { updateProfile } from "../src/services/profile.js";
 import { mutateCart, viewCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
-import { cancelGroup, createGroup, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked, MAX_MEMBERS } from "../src/services/groups.js";
+import { activeGroup, shareCart, cancelGroup, createGroup, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked, MAX_MEMBERS } from "../src/services/groups.js";
 import { evalUser, harness } from "./helpers.js";
 
 const code = async (p: Promise<unknown>) => p.then(() => "OK", (e) => (e as { code?: string }).code ?? "ERR");
@@ -231,5 +231,51 @@ describe("group ordering: checkout authority", () => {
     await setItem(ctx, h.userId, g.group_id, a.id, 15); await setItem(ctx, ms[0]!.userId, g.group_id, a.id, 15);
     expect(await code(finalizeGroup(ctx, h.userId, g.group_id))).toBe("INVALID_QUANTITY");
     expect((await viewCart(ctx.db, h.userId)).items).toHaveLength(0);
+  });
+});
+
+describe("shared cart: a 15-minute link from the host's cart", () => {
+  type Ctx = Awaited<ReturnType<typeof fixture>>["ctx"];
+  const setup = fixture;
+  const friend = (ctx: Ctx) => host(ctx);
+  async function shared() {
+    const s = await setup();
+    const owner = await friend(s.ctx);
+    await mutateCart(s.ctx, owner.userId, { kind: "add", dishId: s.a.id, qty: 2 });
+    const link = await shareCart(s.ctx, owner.userId);
+    return { ...s, owner, link };
+  }
+
+  it("copies the cart into the group, leaves the solo cart alone, and shows friends' additions to the host", async () => {
+    const { ctx, owner, link, a, b } = await shared();
+    const f = await friend(ctx);
+    await joinGroup(ctx, f.userId, link.join_token);
+    await setItem(ctx, f.userId, link.group_id, b.id, 1);
+    const board = (await activeGroup(ctx, owner.userId)).group!;
+    expect(board.members.map((m) => m.items.map((i) => [i.dish_id, i.quantity]))).toEqual(expect.arrayContaining([[[a.id, 2]], [[b.id, 1]]]));
+    expect((await viewCart(ctx.db, owner.userId)).items).toMatchObject([{ dish_id: a.id, quantity: 2 }]);
+    expect((await activeGroup(ctx, f.userId)).group).toBeNull(); // only the host's cart is "shared"
+  });
+
+  it("refuses an empty cart and a second share", async () => {
+    const { ctx, owner } = await shared();
+    await expect(shareCart(ctx, owner.userId)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(shareCart(ctx, (await friend(ctx)).userId)).rejects.toMatchObject({ code: "EMPTY_CART" });
+  });
+
+  it("after 15 minutes friends can't join or add, can still remove, and the host can still finalize", async () => {
+    const { ctx, advance, owner, link, b } = await shared();
+    const f = await friend(ctx); const late = await friend(ctx);
+    await joinGroup(ctx, f.userId, link.join_token);
+    await setItem(ctx, f.userId, link.group_id, b.id, 2);
+    advance(15 * 60);
+    await expect(joinGroup(ctx, late.userId, link.join_token)).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+    expect((await previewJoin(ctx, late.userId, link.join_token)).status).toBe("link_expired");
+    await expect(setItem(ctx, f.userId, link.group_id, b.id, 3)).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+    await setItem(ctx, f.userId, link.group_id, b.id, 1);
+    const renewed = await rotateLink(ctx, owner.userId, link.group_id);
+    await joinGroup(ctx, late.userId, renewed.join_token);
+    advance(15 * 60);
+    expect((await finalizeGroup(ctx, owner.userId, link.group_id)).status).toBe("checkout");
   });
 });

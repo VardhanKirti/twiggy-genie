@@ -43,6 +43,13 @@
       "when": 1797937984421,
       "tag": "0005_group_checkout_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798027987202,
+      "tag": "0006_numerous_shooting_star",
+      "breakpoints": true
     }
   ]
 }

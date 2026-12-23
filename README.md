@@ -41,7 +41,12 @@ pnpm test                           # core + API + MCP integration tests
 pnpm --filter @twiggy/api start      # API on :3001 (SIM_SPEED=30 shows a full order lifecycle in ~2 minutes locally; keep the default 1 if you want time to cancel)
 pnpm --filter @twiggy/web dev        # UI on http://localhost:3000 (proxies /api/* to the API)
 ```
-Pages: `/` discovery · `/r/<id>` menu · `/checkout` · `/orders` · `/orders/<id>` live tracking · `/profile` · `/genie` (chat; needs the LLM keys in `.env`) · `/g/<token>` + `/groups/<id>` group orders · `/dev/evals` (real eval artifacts). Demo platform: delivery and payment are simulated.
+Pages: `/` discovery · `/r/<id>` menu · `/checkout` · `/orders` · `/orders/<id>` live tracking · `/profile` · `/genie` (chat; needs the LLM keys in `.env`) · `/g/<token>` + `/groups/<id>` group orders · `/meals` breakfast/lunch/snacks/dinner · `/dev/evals` (real eval artifacts). Demo platform: delivery and payment are simulated.
+
+### Bonus features
+* **Time and weather:** the home screen greets you by name and time of day (India time) and offers that meal across restaurants. Live Open-Meteo weather re-ranks warm or cooling dishes; it never admits a dish your rules block.
+* **Group cart:** in the cart, *Generate invite link* (valid 15 minutes). Friends sign in, add dishes, and they appear in the host's cart live. Every dish must be safe for every member; only the host checks out.
+* **Voice and Hinglish:** on `/genie`, tap the mic (English/Hinglish or Hindi); replies can be read aloud. Saying "haan" approves only a pending order summary. Voice input needs a browser with speech recognition (Chrome, Edge, Safari).
 
 ## Get a test token (required contract; local server shown, use the live URL above for the deployed one)
 ```bash

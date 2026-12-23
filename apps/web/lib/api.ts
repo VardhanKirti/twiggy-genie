@@ -67,9 +67,14 @@ export interface NowPicks {
   generated_at: string; city: string; period: string; period_label: string; note: string; picks: Pick[];
   weather: { available: false; note: string } | { available: true; mood: string; source: string; temperature_c: number; precipitation_mm: number; raining: boolean; observed_at: string };
 }
+export type Meal = "breakfast" | "lunch" | "snacks" | "dinner" | "late_night";
+export interface MealMenu {
+  city: string; period: Meal; period_label: string; weather: NowPicks["weather"]; note: string;
+  restaurants: { restaurant_id: string; name: string; cuisine: string; rating: number; dishes: NowPicks["picks"] }[];
+}
 export interface GroupView {
   group_id: string; status: "open" | "locked" | "checkout" | "placed" | "cancelled" | "expired"; is_host: boolean; restaurant: { restaurant_id: string; name: string; cuisine: string; is_open: boolean };
-  city: string; expires_at: string; order_id: string | null; total_inr: number; max_members: number; rule: string;
+  city: string; expires_at: string; invite_expires_at: string | null; order_id: string | null; total_inr: number; max_members: number; rule: string;
   members: { user_id?: string; name: string; is_host: boolean; is_you: boolean; subtotal_inr: number; items: { dish_id: string; name: string; quantity: number; unit_price_inr: number; line_total_inr: number; veg_type: string }[] }[];
 }
 export interface GroupSummary { group_id: string; restaurant: string; status: string; is_host: boolean; member_count: number; created_at: string }

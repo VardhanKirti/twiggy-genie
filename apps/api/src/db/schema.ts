@@ -212,6 +212,7 @@ export const groupOrders = pgTable("group_orders", {
   orderId: text("order_id"),
   createdAt: ts("created_at").notNull().defaultNow(),
   expiresAt: ts("expires_at").notNull(),
+  inviteExpiresAt: ts("invite_expires_at"), // the shared link: friends can join and add only until this time (null on groups created before it existed)
 }, (t) => [index("group_orders_host_idx").on(t.hostUserId)]);
 
 export const groupMembers = pgTable("group_members", {

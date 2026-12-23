@@ -159,3 +159,38 @@ test.describe("Genie chat UI (scripted stream)", () => {
     await expect(page.getByLabel("Message Genie")).toBeInViewport();
   });
 });
+
+/** Stand-in for the browser's speech engines, so the test controls what is "heard" and records what is spoken. */
+async function fakeSpeech(page: Page, heard: string[]) {
+  await page.addInitScript((lines) => {
+    const w = window as unknown as Record<string, unknown>;
+    let n = 0; w.__spoken = []; w.__langs = [];
+    w.SpeechRecognition = w.webkitSpeechRecognition = class {
+      lang = ""; onresult: ((e: unknown) => void) | null = null; onend: (() => void) | null = null;
+      start() { (w.__langs as string[]).push(this.lang); const t = lines[n++] ?? ""; setTimeout(() => { this.onresult?.({ results: [Object.assign([{ transcript: t }], { isFinal: true })] }); this.onend?.(); }, 100); }
+      stop() {} abort() {}
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: { cancel() {}, getVoices: () => [], speak: (u: { text: string }) => (w.__spoken as string[]).push(u.text) } });
+    w.SpeechSynthesisUtterance = class { lang = ""; voice = null; constructor(public text: string) {} };
+  }, heard);
+}
+
+test.describe("Genie voice ordering", () => {
+  test("speaks the order in Hinglish, hears the summary read back, and approves by voice", async ({ page, context }) => {
+    await signUp(context, { diet: "veg", allergens: ["peanut"], budget: 1000 });
+    await fakeSpeech(page, ["kuch teekha mangao 300 ke andar", "haan"]);
+    const seen = await mockGenie(page, [turn1, turn2]);
+    await page.goto("/genie");
+    await page.getByRole("button", { name: "Speak your order" }).click();
+    await expect(page.getByRole("region", { name: "Order summary awaiting your approval" })).toBeVisible();
+    expect(seen[0]!.body).toEqual({ message: "kuch teekha mangao 300 ke andar" });
+    const spoken = () => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken);
+    await expect.poll(spoken).toEqual([expect.stringContaining("1 Test Paneer Tikka, from Test Kitchen. Total 240 rupees. Say yes to place the order")]);
+    await expectNoSeriousA11y(page, "genie voice");
+    await page.getByLabel("Speak in").selectOption("hi-IN");
+    await page.getByRole("button", { name: "Speak your order" }).click();
+    await expect(page.getByRole("region", { name: "Order placed" })).toBeVisible();
+    expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", message: "haan" }); // the server's approval gate decides, not the browser
+    expect(await page.evaluate(() => (window as unknown as { __langs: string[] }).__langs)).toEqual(["en-IN", "hi-IN"]);
+  });
+});

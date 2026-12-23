@@ -1,6 +1,6 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
-import { Send, Sparkles, Square } from "lucide-react";
+import { Mic, MicOff, Send, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CandidatesCard, CartCard, ConstraintChips, OfferCard, OrderCard, PreviewCard, Suggestions, ToolTimeline } from "@/components/genie/Cards";
@@ -8,6 +8,8 @@ import { Button, Empty, Notice, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { applyEvent, newAssistant, streamChat, type AssistantMsg, type ChatMsg } from "@/lib/genie";
 import { qk, useMe } from "@/lib/hooks";
+import { cn } from "@/lib/format";
+import { speak, spokenReply, stopSpeaking, useSpeechInput, type VoiceLang } from "@/lib/voice";
 
 const CONV_KEY = "tg.genie.conversation";
 const FRIENDLY: Record<string, string> = {
@@ -20,6 +22,19 @@ export default function GeniePage() {
   const me = useMe(); const qc = useQueryClient();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]); const [conv, setConv] = useState<string | undefined>(); const [busy, setBusy] = useState(false); const [text, setText] = useState(""); const [loading, setLoading] = useState(true);
   const abort = useRef<AbortController | null>(null); const endRef = useRef<HTMLDivElement>(null);
+
+  // ---- voice: push-to-talk in, spoken replies out ----
+  const [lang, setLang] = useState<VoiceLang>("en-IN"); const [aloud, setAloud] = useState(false);
+  const toSpeak = useRef<string | null>(null); // the reply id to read once it has finished
+  const sendRef = useRef<(i: { message: string }) => void>(() => undefined);
+  const voiceTurn = useRef(false);
+  const voice = useSpeechInput((heard) => { voiceTurn.current = true; sendRef.current({ message: heard }); });
+  useEffect(() => {
+    const m = msgs.find((x): x is AssistantMsg => x.role === "assistant" && x.id === toSpeak.current);
+    if (m?.done) { toSpeak.current = null; speak(spokenReply(m)); }
+  }, [msgs]);
+  useEffect(() => () => stopSpeaking(), []);
+  const talk = () => { if (voice.listening) return voice.stop(); stopSpeaking(); voice.start(lang); };
 
   // restore the conversation's text (cards are live data and are not replayed)
   useEffect(() => {
@@ -36,6 +51,8 @@ export default function GeniePage() {
     if (busy) return;
     const userText = input.message ?? (input.action === "approve" ? "Approve this order" : "Not yet");
     const aid = uid(); setBusy(true);
+    stopSpeaking();
+    toSpeak.current = aloud || voiceTurn.current ? aid : null; voiceTurn.current = false; // spoken question ⇒ spoken answer
     setMsgs((m) => [...m, { id: uid(), role: "user", text: userText }, newAssistant(aid)]);
     const ctl = new AbortController(); abort.current = ctl;
     let cid = conv;
@@ -48,11 +65,12 @@ export default function GeniePage() {
     setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" && !m.done ? { ...m, done: true } : m)));
     void qc.invalidateQueries({ queryKey: qk.cart });
     setBusy(false); abort.current = null;
-  }, [busy, conv, qc]);
+  }, [busy, conv, qc, aloud]);
+  sendRef.current = (i) => void send(i);
 
   const submit = () => { const t = text.trim(); if (!t || busy) return; setText(""); void send({ message: t }); };
   const stop = () => { abort.current?.abort(); };
-  const reset = () => { abort.current?.abort(); sessionStorage.removeItem(CONV_KEY); setConv(undefined); setMsgs([]); setBusy(false); };
+  const reset = () => { stopSpeaking(); toSpeak.current = null; abort.current?.abort(); sessionStorage.removeItem(CONV_KEY); setConv(undefined); setMsgs([]); setBusy(false); };
 
   if (me.isLoading) return <Skeleton className="h-96" />;
   if (!me.data) return <Empty icon={<Sparkles />} title="Meet Genie" action={<Link href="/login?next=/genie"><Button>Log in to chat</Button></Link>}>Genie finds food that fits your diet, allergens and budget, then waits for your approval before ordering.</Empty>;
@@ -96,14 +114,29 @@ export default function GeniePage() {
         <div ref={endRef} className="h-px scroll-mb-32" aria-hidden />
       </div>
 
+      {voice.listening && <p role="status" className="mb-2 flex items-center gap-2 rounded-2xl border border-leaf/50 bg-sage/60 px-4 py-2.5 text-sm font-medium"><span className="size-2.5 animate-pulse rounded-full bg-chili motion-reduce:animate-none" aria-hidden />{voice.heard || (lang === "hi-IN" ? "सुन रहा हूँ… बोलिए" : "Listening… speak now")}</p>}
+      {voice.error && <Notice tone="warn" className="mb-2">{voice.error}</Notice>}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+        {voice.supported ? (
+          <label className="inline-flex items-center gap-2 text-muted">Speak in
+            <select value={lang} onChange={(e) => setLang(e.target.value as VoiceLang)} className="min-h-11 rounded-xl border border-line bg-paper px-2 font-medium text-ink">
+              <option value="en-IN">English / Hinglish</option><option value="hi-IN">हिंदी</option>
+            </select></label>
+        ) : <p className="text-muted">Voice input isn&apos;t available in this browser (try Chrome, Edge or Safari). Typing in Hinglish works everywhere.</p>}
+        <button type="button" aria-pressed={aloud} onClick={() => { if (aloud) stopSpeaking(); setAloud(!aloud); }} className={cn("inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 font-medium", aloud ? "bg-sage text-leaf-dark" : "bg-paper text-muted")}>
+          {aloud ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}Read replies aloud</button>
+      </div>
+
       <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="sticky bottom-20 z-10 flex items-end gap-2 rounded-2xl border border-line bg-paper p-2 shadow-card lg:bottom-4">
         <label htmlFor="genie-input" className="sr-only">Message Genie</label>
         <textarea id="genie-input" rows={1} value={text} maxLength={1500} onChange={(e) => setText(e.target.value)} placeholder="e.g. veg lunch under ₹250, not too spicy"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
-          className="max-h-32 min-h-11 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none" />
+          className="max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none" />
+        {voice.supported && <Button type="button" variant="secondary" onClick={talk} disabled={busy} aria-pressed={voice.listening} aria-label={voice.listening ? "Stop listening" : "Speak your order"}>{voice.listening ? <MicOff className="size-5" aria-hidden /> : <Mic className="size-5" aria-hidden />}</Button>}
         {busy ? <Button type="button" variant="secondary" onClick={stop} aria-label="Stop listening to this answer"><Square className="size-4" aria-hidden />Stop</Button>
           : <Button type="submit" disabled={!text.trim()} aria-label="Send message"><Send className="size-4" aria-hidden /><span className="hidden sm:inline">Send</span></Button>}
       </form>
+      {voice.supported && !busy && <p className="mt-1 text-center text-xs text-muted">Voice is turned into text by your browser&apos;s speech service. Nothing is ordered until you say yes to the summary.</p>}
       {busy && <p className="mt-1 text-center text-xs text-muted">Stopping only stops the display. Genie finishes the step it is on, so check the cart before asking again.</p>}
     </div>
   );

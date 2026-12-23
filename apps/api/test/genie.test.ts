@@ -5,8 +5,12 @@ import type { ModelMessage } from "ai";
 import { buildApp } from "../src/http/app.js";
 import { runTurn, type GenieDeps, type GenieEvent } from "../src/agent/genie.js";
 import type { LlmClient, Role, StepResult, ToolDef, UsageEntry } from "../src/agent/llm.js";
-import { conversations, orders } from "../src/db/schema.js";
-import { evalUser, harness } from "./helpers.js";
+import { conversations, orders, restaurants } from "../src/db/schema.js";
+import { mutateCart } from "../src/services/cart.js";
+import { placeOrder, previewOrder } from "../src/services/checkout.js";
+import { updatePreferences } from "../src/services/preferences.js";
+import { parseUsual } from "../src/agent/usual.js";
+import { evalUser, findDish, harness } from "./helpers.js";
 
 /** Scripted LLM: every call is answered by the test, so behaviour is deterministic and key-free. */
 class ScriptedLlm implements LlmClient {
@@ -344,5 +348,79 @@ describe("Genie: a substituted dish is never added without an explicit yes", () 
     const y = await turn(u.userId, { conversationId: first.conv, message: "yes" });
     expect(y.ev("order")).toHaveLength(0);
     expect(await orderCount(u.userId)).toBe(0);
+  });
+});
+
+describe("Genie: 'my usual' comes from the user's own order history", () => {
+  const diner = () => evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+  /** Two different restaurants: A ordered three times, B once. */
+  async function history(uid: string) {
+    const a = await findDish(ctxRef, (x, r) => r.isOpen && x.vegType === "veg" && x.allergens.length === 0 && x.pricePaise < 40000, "Bengaluru");
+    const b = await findDish(ctxRef, (x, r) => r.isOpen && x.vegType === "veg" && x.allergens.length === 0 && x.pricePaise < 40000 && r.id !== a.restaurantId, "Bengaluru");
+    for (const d of [b, a, a, a]) {
+      await mutateCart(ctxRef, uid, { kind: "add", dishId: d.id, qty: 1 });
+      const pv = await previewOrder(ctxRef, uid, {});
+      await placeOrder(ctxRef, uid, { confirmationId: pv.confirmation_id });
+    }
+    const name = async (id: string) => (await ctxRef.db.select().from(restaurants).where(eq(restaurants.id, id)))[0]!.name;
+    return { a, b, nameA: await name(a.restaurantId), nameB: await name(b.restaurantId) };
+  }
+  /** Only the router is scripted: any specialist model call would fail the turn with "no scripted step". */
+  const say = async (uid: string, message: string, as = "order") => { fresh(); llm.router = () => route(as); return turn(uid, { message }); };
+  const previewed = (t: Awaited<ReturnType<typeof turn>>) => (t.ev("preview")[0]?.preview as { items: { dish_id: string }[] } | undefined)?.items.map((i) => i.dish_id);
+  const writes = (t: Awaited<ReturnType<typeof turn>>) => t.ev("tool").filter((x) => x.name === "add_to_cart");
+
+  it("with no past orders it says so, and offers or adds nothing", async () => {
+    const u = await diner();
+    for (const m of ["get me my usual", "Order my usual from Meghana's"]) {
+      const t = await say(u.userId, m);
+      expect(t.text).toMatch(/don't have any past orders/i);
+      expect(t.ev("offer")).toHaveLength(0);
+      expect(writes(t)).toHaveLength(0);
+    }
+  });
+
+  it("uses the history of the restaurant named, not the most frequent order overall", async () => {
+    const u = await diner(); const h = await history(u.userId);
+    const t = await say(u.userId, `my usual from ${h.nameB} please`);
+    expect(previewed(t)).toEqual([h.b.id]);
+    expect(t.ev("error")).toHaveLength(0);
+    expect(await orderCount(u.userId)).toBe(4); // previewed only, waiting for approval
+  });
+
+  it("with no restaurant named it takes the most frequent dish", async () => {
+    const u = await diner(); const h = await history(u.userId);
+    expect(previewed(await say(u.userId, "get me the usual"))).toEqual([h.a.id]);
+  });
+
+  it("a restaurant never ordered from is reported, not swapped for another", async () => {
+    const u = await diner(); await history(u.userId);
+    const t = await say(u.userId, "my usual from Meghana's");
+    expect(t.text).toMatch(/no past order from Meghana's/i);
+    expect(writes(t)).toHaveLength(0);
+  });
+
+  it("leaves anything more than the usual to the specialists, and never reads a time as a restaurant", () => {
+    const h = [{ dish_id: "D0001", name: "Dabeli", restaurant_id: "R001", restaurant: "Meghana Foods", times: 2 }];
+    for (const m of ["my usual but cheaper", "not my usual", "remove my usual from the cart", "my usual biryani", "my usual at 8pm", "my usual from last time"]) {
+      expect(parseUsual(m, h), m).toMatchObject({ plain: false });
+    }
+    expect(parseUsual("something within my usual budget", h)).toBeNull();
+    expect(parseUsual("your usual from Meghana's? yes, my usual from Meghana's", h)!.matched).toEqual(new Set(["R001"]));
+  });
+
+  it("asking what the usual is only answers; it changes nothing", async () => {
+    const u = await diner(); const h = await history(u.userId);
+    const t = await say(u.userId, "what's my usual?", "browse");
+    expect(t.text).toContain(h.nameA);
+    expect(writes(t)).toHaveLength(0);
+  });
+
+  it("with history memory switched off it says that, not that there are no orders", async () => {
+    const u = await diner(); await history(u.userId);
+    await updatePreferences(ctxRef, u.userId, { inference_enabled: false });
+    const t = await say(u.userId, "get me my usual");
+    expect(t.text).toMatch(/switched off/i);
+    expect(writes(t)).toHaveLength(0);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUserNumbers, approvalFor, claimCheck, emptyFacts, groundCheck, harvestFacts, isPureApproval, pairCheck, needsReferenceClarification } from "../src/agent/guards.js";
+import { addUserNumbers, approvalFor, claimCheck, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, needsReferenceClarification } from "../src/agent/guards.js";
 import { mergeConstraints, newState, type GenieState } from "../src/agent/state.js";
 
 const now = new Date("2026-01-01T12:00:00Z");
@@ -83,4 +83,26 @@ describe("pairCheck: a price must belong to the dish named next to it", () => {
   });
   it("accepts authoritative cart/preview totals", () => { expect(pairCheck("Gulab Jamun (Regular), total ₹999", seen, [999])).toEqual([]); });
   it("ignores amounts with no dish name nearby", () => { expect(pairCheck("Your budget is ₹400.", seen, [])).toEqual([]); });
+});
+
+describe("Hinglish and Hindi", () => {
+  it("accepts only whole-message approvals and declines", () => {
+    for (const t of ["haan", "Haan ji.", "order kar do", "theek hai", "हाँ", "जी हाँ।"]) expect(isPureApproval(t), t).toBe(true);
+    for (const t of ["haan lekin do kar do", "haan par kam teekha", "हाँ पर दो कर दो", "kar do do plate", "nahi", "आर्डर"]) expect(isPureApproval(t), t).toBe(false);
+    for (const t of ["nahi", "rehne do", "नहीं", "मत करो"]) expect(isPureDecline(t), t).toBe(true);
+  });
+  it("catches false 'it is done' claims made in Hinglish or Hindi", () => {
+    const none = { ok: new Set<string>() };
+    expect(claimCheck("Aapka order place ho gaya hai", none)).toEqual([{ claim: "order_placed" }]);
+    expect(claimCheck("Maine paneer add kar diya", none)).toEqual([{ claim: "added_to_cart" }]);
+    expect(claimCheck("आपका ऑर्डर हो गया है", none)).toEqual([{ claim: "order_placed" }]);
+    expect(claimCheck("Order cancel kar diya", none)).toEqual([{ claim: "cancelled" }]);
+    expect(claimCheck("Order place karne ke liye haan bolo", none)).toEqual([]);
+    expect(claimCheck("order place ho gaya", { ok: new Set(["place_order"]) })).toEqual([]);
+  });
+  it("checks Hindi/Hinglish amounts and minutes against tool facts", () => {
+    const f = emptyFacts(); f.amounts.add(200); f.minutes.add(25);
+    expect(groundCheck("200 rupaye, 25 मिनट", f)).toEqual([]);
+    expect(groundCheck("250 रुपये, 40 मिनट", f).map((i) => i.kind)).toEqual(["amount", "minutes"]);
+  });
 });

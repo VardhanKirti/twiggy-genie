@@ -1,16 +1,23 @@
 "use client";
-import { AlertTriangle, Bike, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Bike, Minus, Plus, ShoppingBag, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCartUi } from "@/app/providers";
-import { ApiError } from "@/lib/api";
-import { useCart, useCartMutation, useMe } from "@/lib/hooks";
+import { ApiError, api } from "@/lib/api";
+import { qk, useActiveGroup, useCart, useCartMutation, useGroupLive, useMe } from "@/lib/hooks";
 import { inr } from "@/lib/format";
+import SharedCart from "./SharedCart";
 import { DietMark, Empty, Modal, Notice, Skeleton, Button } from "./ui";
 
 export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
-  const cart = useCart(); const mut = useCartMutation();
+  const me = useMe(); const cart = useCart(); const mut = useCartMutation(); const shared = useActiveGroup(!!me.data); const qc = useQueryClient();
+  const share = useMutation({
+    mutationFn: () => api.post<{ group_id: string; join_token: string }>("/api/groups/from-cart"),
+    onSuccess: async (g) => { sessionStorage.setItem(`tg.invite.${g.group_id}`, g.join_token); await qc.invalidateQueries({ queryKey: qk.activeGroup }); },
+  });
   const c = cart.data;
+  if (shared.data) return <SharedCart group={shared.data} onNavigate={onNavigate} />;
   if (cart.isLoading) return <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-16" /><Skeleton className="h-16" /></div>;
   if (cart.isError) return <div className="p-5"><Notice tone="error" title="Couldn't load your cart">{(cart.error as Error).message}</Notice></div>;
   if (!c || c.items.length === 0)
@@ -45,6 +52,12 @@ export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
             </li>
           ))}
         </ul>
+        <div className="rounded-xl border border-dashed border-leaf/60 bg-sage/40 p-3">
+          <p className="text-sm font-semibold">Want your friends to add items to your cart?</p>
+          <p className="text-xs text-muted">Make a link that works for 15 minutes. Their picks appear here as they add them.</p>
+          <Button variant="secondary" className="mt-2 w-full" onClick={() => share.mutate()} loading={share.isPending}><Users className="size-4" aria-hidden />Generate invite link</Button>
+          {share.isError && <p className="mt-1 text-sm text-chili">{(share.error as Error).message}</p>}
+        </div>
         {c.issues.length > 0 && (
           <Notice tone="warn" title="Needs attention before you can order">
             <ul className="mt-1 list-disc space-y-0.5 pl-4">{c.issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
@@ -81,13 +94,15 @@ export function CartDrawer() {
 
 /** Sticky bottom bar on small screens: always one tap from the cart. */
 export function MobileCartBar() {
-  const me = useMe(); const cart = useCart(!!me.data); const { setOpen } = useCartUi(); const path = usePathname();
-  const c = cart.data; const n = c?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  const me = useMe(); const cart = useCart(!!me.data); const shared = useActiveGroup(!!me.data).data; const { setOpen } = useCartUi(); const path = usePathname();
+  useGroupLive(shared?.group_id);
+  const c = cart.data;
+  const n = shared ? shared.members.flatMap((m) => m.items).reduce((s, i) => s + i.quantity, 0) : c?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   if (!c || n === 0 || path.startsWith("/checkout") || path.startsWith("/login") || path.startsWith("/signup")) return null;
   return (
     <div className="fixed inset-x-3 bottom-3 z-30 lg:hidden">
       <button type="button" onClick={() => setOpen(true)} className="flex min-h-14 w-full items-center justify-between rounded-2xl bg-leaf px-5 text-white shadow-2xl">
-        <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(c.total_inr)} ›</span>
+        <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {shared ? `${shared.restaurant.name} (shared)` : c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(shared ? shared.total_inr : c.total_inr)} ›</span>
       </button>
     </div>
   );

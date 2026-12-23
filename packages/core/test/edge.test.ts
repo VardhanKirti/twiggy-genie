@@ -63,3 +63,9 @@ describe("policy helpers", () => {
     expect(v.find((x) => x.code === "DIET_VIOLATION")!.message).toMatch(/jain/);
   });
 });
+
+describe("allergens: Hinglish and Hindi names", () => {
+  it("maps spoken Indian names to the dataset allergens", () => {
+    expect(normalizeAllergens(["moongphali", "kaju", "doodh", "anda", "gehu", "मूंगफली"])).toEqual({ canonical: ["dairy", "gluten", "peanut", "tree_nut", "egg"], unknown: [] });
+  });
+});

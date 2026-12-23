@@ -1,16 +1,23 @@
 import type { GenieState } from "./state.js";
 
-const norm = (t: string) => t.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9₹ ]+/g, " ").replace(/\s+/g, " ").trim();
+// Devanagari (\u0900-\u097f) is kept so a spoken Hindi "हाँ" survives; the danda (।॥) is punctuation.
+const norm = (t: string) => t.toLowerCase().replace(/[’']/g, "").replace(/[\u0964\u0965]/g, " ").replace(/[^a-z0-9₹\p{Script=Devanagari} ]+/gu, " ").replace(/\s+/g, " ").trim();
 
 const APPROVE = new Set([
   "yes", "y", "yep", "yeah", "yup", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved", "proceed",
   "go ahead", "do it", "place it", "place order", "place the order", "place my order", "yes please", "please do",
   "yes place it", "yes place the order", "yes place my order", "yes confirm", "yes go ahead", "yes do it", "confirm order",
   "confirm the order", "yes confirm order", "yes i confirm", "i confirm", "i approve", "yes proceed", "yes approved",
+  // Hinglish and Hindi. Still whole-message only: "haan lekin do kar do" is a change request.
+  "haan", "haan ji", "haanji", "ji haan", "haa", "theek hai", "thik hai", "kar do", "haan kar do", "order kar do", "haan order kar do",
+  "confirm karo", "confirm kar do", "haan confirm karo", "place kar do", "order place kar do",
+  "हाँ", "हां", "हाँ जी", "जी हाँ", "जी हां", "ठीक है", "कर दो", "हाँ कर दो", "ऑर्डर कर दो", "हाँ ऑर्डर कर दो",
 ]);
 const DECLINE = new Set([
   "no", "nope", "nah", "cancel", "dont", "do not", "stop", "not now", "no thanks", "no thank you", "never mind", "nevermind",
   "wait", "hold on", "dont place it", "do not place it", "dont order",
+  "nahi", "nahin", "nahi ji", "ji nahi", "nahi chahiye", "mat karo", "order mat karo", "rehne do", "ruko", "cancel karo", "cancel kar do",
+  "नहीं", "नही", "जी नहीं", "नहीं चाहिए", "मत करो", "रहने दो", "रुको",
 ]);
 
 /**
@@ -92,11 +99,11 @@ export interface GroundIssue { kind: "amount" | "minutes" | "dish_id" | "restaur
 
 export function groundCheck(text: string, f: Facts): GroundIssue[] {
   const issues: GroundIssue[] = [];
-  for (const m of text.matchAll(/(?:₹|rs\.?\s?|inr\s?)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:rupees)\b/gi)) {
+  for (const m of text.matchAll(/(?:₹|rs\.?\s?|inr\s?)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:rupees\b|rupaye\b|rupay\b|रुपये|रुपए)/gi)) {
     const n = round2(Number((m[1] ?? m[2])!.replace(/,/g, "")));
     if (Number.isFinite(n) && !f.amounts.has(n)) issues.push({ kind: "amount", value: String(n) });
   }
-  for (const m of text.matchAll(/\b(\d{1,3})\s*(?:-\s*\d{1,3}\s*)?(?:min|mins|minutes)\b/gi)) {
+  for (const m of text.matchAll(/\b(\d{1,3})\s*(?:-\s*\d{1,3}\s*)?(?:min\b|mins\b|minutes\b|मिनट)/gi)) {
     if (!f.minutes.has(Number(m[1]))) issues.push({ kind: "minutes", value: m[1]! });
   }
   for (const m of text.matchAll(/\bD\d{4}\b/g)) if (!f.dishIds.has(m[0])) issues.push({ kind: "dish_id", value: m[0] });
@@ -117,6 +124,11 @@ export function claimCheck(text: string, ex: Executed): ClaimIssue[] {
     out.push({ claim: "added_to_cart" });
   if (/(order (has been |is |was )?cancel+ed|i(’|')?ve cancel+ed|i have cancel+ed)/.test(t) && !ex.ok.has("cancel_order"))
     out.push({ claim: "cancelled" });
+  // The same false claims in Hinglish/Hindi, which the English patterns above would wave through.
+  const add = (claim: ClaimIssue["claim"]) => { if (!out.some((x) => x.claim === claim)) out.push({ claim }); };
+  if (/order (place |confirm )?(ho ?gaya|ho chuka|kar diya|laga diya)|order (kar|place kar) diya|ऑर्डर (प्लेस |कन्फर्म )?(हो गया|कर दिया)/.test(t) && !ex.ok.has("place_order")) add("order_placed");
+  if (/(add|daal) (kar diya|ho gaya)|cart (mein|me) .{0,40}(daal|add kar) ?diya|कार्ट में .{0,40}(डाल|जोड़|ऐड)/.test(t) && !["add_to_cart", "update_cart_item", "replace_cart_item"].some((n) => ex.ok.has(n))) add("added_to_cart");
+  if (/cancel (kar diya|ho gaya)|(कैंसिल|रद्द) (कर दिया|हो गया)/.test(t) && !ex.ok.has("cancel_order")) add("cancelled");
   return out;
 }
 

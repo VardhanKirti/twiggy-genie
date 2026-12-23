@@ -65,11 +65,11 @@ export function openMeteo(fetchImpl: typeof fetch = fetch, nowMs: () => number =
 export type Mood = "rainy" | "hot" | "cool" | "mild";
 export function moodOf(w: Weather): Mood { return w.raining ? "rainy" : w.temperature_c >= 32 ? "hot" : w.temperature_c <= 20 ? "cool" : "mild"; }
 
-export async function recommendNow(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider | undefined }, opts: { at?: Date; limit?: number } = {}) {
-  const at = opts.at ?? ctx.now(); const limit = Math.min(Math.max(opts.limit ?? 8, 1), 20);
+/** Every policy-eligible dish that suits the meal, ranked. Both the home shelf and the meal menus come from here. */
+async function rank(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider | undefined }, at: Date, wanted?: Period) {
   const profile = await getProfile(ctx.db, userId);
   const cons = constraintsFor(profile);
-  const period = periodAt(at);
+  const period = wanted ?? periodAt(at);
   const centre = CITY_CENTROIDS[profile.city]!;
   const weather = deps.weather ? await deps.weather.current(profile.city, centre.lat, centre.lng) : null;
   const mood = weather ? moodOf(weather) : null;
@@ -97,17 +97,41 @@ export async function recommendNow(ctx: Ctx, userId: string, deps: { weather?: W
     picks.push({ d, r, eta: eta?.minutes ?? null, score, reasons });
   }
   picks.sort((a, b) => b.score - a.score || a.d.id.localeCompare(b.d.id));
+  return {
+    profile, picks,
+    header: {
+      generated_at: at.toISOString(), city: profile.city, period, period_label: PERIOD_LABEL[period], timezone: "Asia/Kolkata",
+      weather: weather ? { available: true, mood, ...weather } : { available: false, note: "Live weather is unavailable right now, so picks use time of day only." },
+      note: "Picks are re-ranked, never widened: your diet, allergens and open restaurants are enforced first. Meal and weather labels are editorial heuristics.",
+    },
+  };
+}
+
+type Ranked = Awaited<ReturnType<typeof rank>>["picks"][number];
+const pickOut = (p: Ranked) => ({
+  dish_id: p.d.id, name: p.d.name, price_inr: p.d.pricePaise / 100, veg_type: p.d.vegType, jain_friendly: p.d.jainFriendly, spice_level: p.d.spiceLevel, allergens: p.d.allergens, prep_minutes: p.d.prepMinutes, rating: p.d.rating, eta_minutes: p.eta,
+  restaurant: { restaurant_id: p.r.id, name: p.r.name, cuisine: p.r.cuisine }, reasons: p.reasons,
+});
+
+/** Breakfast / lunch / snacks / dinner across restaurants: the restaurants with the best-ranked dishes first. */
+export async function mealMenu(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider | undefined }, opts: { at?: Date; period?: Period; restaurants?: number; dishes?: number } = {}) {
+  const { header, picks } = await rank(ctx, userId, deps, opts.at ?? ctx.now(), opts.period);
+  const maxR = opts.restaurants ?? 8, maxD = opts.dishes ?? 4;
+  const groups = new Map<string, Ranked[]>();
+  for (const p of picks) { // already best-first, so insertion order ranks the restaurants
+    const g = groups.get(p.r.id);
+    if (g) { if (g.length < maxD && !g.some((x) => x.d.name === p.d.name)) g.push(p); }
+    else if (groups.size < maxR) groups.set(p.r.id, [p]);
+  }
+  return { ...header, restaurants: [...groups.values()].map((g) => ({ restaurant_id: g[0]!.r.id, name: g[0]!.r.name, cuisine: g[0]!.r.cuisine, rating: g[0]!.r.rating, dishes: g.map(pickOut) })) };
+}
+
+export async function recommendNow(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider | undefined }, opts: { at?: Date; limit?: number } = {}) {
+  const { header, picks } = await rank(ctx, userId, deps, opts.at ?? ctx.now());
+  const limit = Math.min(Math.max(opts.limit ?? 8, 1), 20);
   // At most 2 dishes per restaurant so the shelf isn't one kitchen.
   const per = new Map<string, number>(); const out = [];
   for (const p of picks) { const n = per.get(p.r.id) ?? 0; if (n >= 2) continue; per.set(p.r.id, n + 1); out.push(p); if (out.length >= limit) break; }
 
-  return {
-    generated_at: at.toISOString(), city: profile.city, period, period_label: PERIOD_LABEL[period], timezone: "Asia/Kolkata",
-    weather: weather ? { available: true, mood, ...weather } : { available: false, note: "Live weather is unavailable right now, so picks use time of day only." },
-    note: "Picks are re-ranked, never widened: your diet, allergens and open restaurants are enforced first. Meal and weather labels are editorial heuristics.",
-    picks: out.map((p) => ({
-      dish_id: p.d.id, name: p.d.name, price_inr: p.d.pricePaise / 100, veg_type: p.d.vegType, jain_friendly: p.d.jainFriendly, spice_level: p.d.spiceLevel, allergens: p.d.allergens, prep_minutes: p.d.prepMinutes, rating: p.d.rating, eta_minutes: p.eta,
-      restaurant: { restaurant_id: p.r.id, name: p.r.name, cuisine: p.r.cuisine }, reasons: p.reasons,
-    })),
-  };
+  return { ...header, picks: out.map(pickOut) };
 }

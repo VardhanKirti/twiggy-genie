@@ -204,15 +204,20 @@ const defs = [
     name: "get_profile", title: "Get the user's constraints", kind: "read", idempotent: true,
     description: "The user's persistent safety constraints (diet, allergens, city, default budget). These are enforced server-side and cannot be changed through tools.",
     input: { include_usual_dishes: z.boolean().optional() }, output: z.object({
-      usual_dishes: z.array(z.object({ dish_id: z.string(), name: z.string() })).optional(),
+      usual_dishes: z.array(z.object({ dish_id: z.string(), name: z.string(), restaurant_id: z.string(), restaurant: z.string(), times: z.number() })).optional(),
+      past_orders: z.number().optional(), history_enabled: z.boolean().optional(),
       diet: z.string(), allergens: z.array(z.string()), allergens_canonical: z.array(z.string()), unrecognised_allergens: z.array(z.string()),
       city: z.string(), address: z.string(), lat: z.number(), lng: z.number(), default_budget_inr: z.number().nullable(),
     }),
     run: async (ctx: Ctx, uid: string, input: { include_usual_dishes?: boolean }) => {
       const profile = publicProfile(await getProfile(ctx.db, uid));
       if (!input.include_usual_dishes) return profile;
-      const memory = await getPreferences(ctx, uid);
-      return { ...profile, usual_dishes: memory.inferred?.usual_dishes.map(({ dish_id, name }) => ({ dish_id, name })) ?? [] };
+      // Every ordered dish (not just the top five): "my usual from X" must find X's even when another restaurant dominates.
+      const memory = await getPreferences(ctx, uid, 100);
+      return {
+        ...profile, history_enabled: memory.inference_enabled, past_orders: memory.inferred?.based_on_orders ?? 0,
+        usual_dishes: memory.inferred?.usual_dishes.map(({ dish_id, name, restaurant_id, restaurant, times }) => ({ dish_id, name, restaurant_id, restaurant, times })) ?? [],
+      };
     },
   },
 ] as const;

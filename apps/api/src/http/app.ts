@@ -6,7 +6,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { sql, eq } from "drizzle-orm";
-import { restaurants } from "../db/schema.js";
+import { restaurants, users } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { scanForInjection } from "../lib/injection.js";
@@ -20,8 +20,8 @@ import { eventsSince, getOrder } from "../services/orders.js";
 import { getProfile, publicProfile, updateProfile } from "../services/profile.js";
 import { PreferencePatch, getPreferences, resetPreferences, updatePreferences } from "../services/preferences.js";
 import { loadEvalArtifact } from "./evals-route.js";
-import { cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
-import { openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
+import { activeGroup, shareCart, cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
+import { mealMenu, openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
 import { buildOpenApi, toOpenApiPath } from "./openapi.js";
 
@@ -164,7 +164,8 @@ export async function buildApp(o: AppOptions) {
   });
   /** Anonymous-friendly session probe: always 200, so a logged-out page load doesn't log a console error. */
   app.get("/api/auth/session", async (req) => {
-    try { const uid = await authenticate(req, { allowCookie: true }); return { user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) }; }
+    try { const uid = await authenticate(req, { allowCookie: true }); const [u] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, uid));
+      return { user_id: uid, name: u?.name ?? null, profile: publicProfile(await getProfile(ctx.db, uid)) }; }
     catch (e) { if (e instanceof AppError && e.code === "UNAUTHENTICATED") return { user_id: null, profile: null }; throw e; }
   });
   app.get("/api/profile", async (req) => publicProfile(await getProfile(ctx.db, await authenticate(req, { allowCookie: true }))));
@@ -195,6 +196,12 @@ export async function buildApp(o: AppOptions) {
     return recommendNow(ctx, uid, { weather }, q.limit ? { limit: q.limit } : {});
   });
 
+  app.get("/api/recommendations/meals", async (req) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const q = z.object({ period: z.enum(["breakfast", "lunch", "snacks", "dinner", "late_night"]).optional() }).strict().parse(req.query);
+    return mealMenu(ctx, uid, { weather }, q.period ? { period: q.period } : {});
+  });
+
   // ---- bonus: group ordering. Membership is the only authorisation; the join token only lets an account ask to join. ----
   const gid = (req: FastifyRequest) => z.string().regex(/^grp_[\w-]{6,20}$/).parse((req.params as { id: string }).id);
   const token = (req: FastifyRequest) => z.string().regex(/^grp_[\w-]{20,60}$/).parse((req.params as { token: string }).token);
@@ -202,6 +209,33 @@ export async function buildApp(o: AppOptions) {
     const uid = await authenticate(req, { allowCookie: true });
     const b = z.object({ restaurant_id: z.string().regex(/^R\d{3}$/) }).strict().parse(req.body ?? {});
     return reply.status(201).send(await createGroup(ctx, uid, b.restaurant_id));
+  });
+  app.post("/api/groups/from-cart", async (req, reply) => reply.status(201).send(await shareCart(ctx, await authenticate(req, { allowCookie: true }))));
+  app.get("/api/groups/active", async (req) => activeGroup(ctx, await authenticate(req, { allowCookie: true })));
+  // ---- live group board over SSE (members only). Sends a signal when anything changes; the client re-reads the board it is allowed to see. ----
+  app.get("/api/groups/:id/stream", async (req, reply) => {
+    const uid = await authenticate(req, { allowCookie: true });
+    const id = gid(req);
+    let board = await getGroup(ctx, uid, id); // membership check before the stream opens
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no",
+      "Access-Control-Allow-Origin": o.webOrigin, "Access-Control-Allow-Credentials": "true" });
+    let last = "", beat = 0, closed = false, busy = false;
+    const push = () => {
+      const now = JSON.stringify(board);
+      if (now !== last) { last = now; res.write("event: group\ndata: {}\n\n"); } else if (++beat % 15 === 0) res.write(": keepalive\n\n");
+      return ["placed", "cancelled", "expired"].includes(board.status);
+    };
+    const end = () => { res.write("event: end\ndata: {}\n\n"); res.end(); };
+    if (push()) return end();
+    const iv = setInterval(async () => {
+      if (closed || busy) return; busy = true;
+      try { board = await getGroup(ctx, uid, id); if (push()) { clearInterval(iv); end(); } }
+      catch { clearInterval(iv); end(); } // removed from the group
+      finally { busy = false; }
+    }, 1000);
+    req.raw.on("close", () => { closed = true; clearInterval(iv); });
   });
   app.get("/api/groups", async (req) => listGroups(ctx, await authenticate(req, { allowCookie: true })));
   app.get("/api/groups/join/:token", async (req) => previewJoin(ctx, await authenticate(req, { allowCookie: true }), token(req)));

@@ -15,16 +15,27 @@ async function pickRestaurant(host: BrowserContext) {
   throw new Error("no suitable restaurant in dataset");
 }
 
-test.describe("time-of-day shelf", () => {
-  test("logged-in home shows a 'Good for …' shelf with data-backed reasons and the weather state", async ({ page, context }) => {
+test.describe("time-of-day greeting", () => {
+  test("home greets by name and time of day, and Yes opens that meal across restaurants", async ({ page, context }) => {
     await signUp(context, { diet: "nonveg", allergens: [] });
     await page.goto("/");
-    const shelf = page.getByRole("region", { name: /^Good for / });
-    await expect(shelf).toBeVisible();
-    await expect(shelf.getByText(/A typical .* dish/).first()).toBeVisible();
-    await expect(shelf.getByText(/Open-Meteo|Weather unavailable/)).toBeVisible(); // honest either way
-    await expect(shelf.getByText(/never widened/)).toBeVisible();
-    await expectNoSeriousA11y(page, "home with Right-now shelf");
+    const card = page.getByRole("region", { name: /^It.s a \w+ (morning|afternoon|evening|night), E2E\.$/ });
+    await expect(card).toBeVisible();
+    await expect(card.getByText(/Would you like me to show ((breakfast|lunch|dinner) items|evening snacks)\?/)).toBeVisible();
+    await expect(card).not.toContainText(/\d{1,2}:\d{2}/); // no clock
+    await expectNoSeriousA11y(page, "home with greeting");
+    await card.getByRole("button", { name: "Yes, show me" }).click();
+    await expect(page).toHaveURL(/\/meals\?m=(breakfast|lunch|snacks|dinner)$/);
+    await expect(page.getByRole("link", { name: "Full menu" }).nth(1)).toBeVisible(); // more than one restaurant
+    for (const [tab, url] of [["breakfast", "breakfast"], ["dinner", "dinner"]] as const) {
+      await page.getByRole("button", { name: tab }).click();
+      await expect(page).toHaveURL(new RegExp(`m=${url}$`));
+      await expect(page.getByRole("link", { name: "Full menu" }).first()).toBeVisible();
+    }
+    await expectNoSeriousA11y(page, "meals page");
+    await page.goto("/");
+    await page.getByRole("button", { name: "Not now" }).click();
+    await expect(card).toHaveCount(0);
   });
 });
 
@@ -84,7 +95,7 @@ test.describe("group ordering", () => {
     await expect(page).toHaveURL(/\/groups\/grp_/);
     const groupPath = new URL(page.url()).pathname;
     const oldInvite = await page.getByLabel("Invite link").inputValue();
-    await page.getByRole("button", { name: "New invite link" }).click();
+    await page.getByRole("button", { name: "New 15-minute link" }).click();
     await expect(page.getByLabel("Invite link")).not.toHaveValue(oldInvite);
 
     const other = await browser.newContext({ baseURL: "http://localhost:3100" }); const op = await other.newPage();

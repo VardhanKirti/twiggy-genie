@@ -1,25 +1,25 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Lock, LogOut, RefreshCw, Trash2, Unlock, UserMinus, Users } from "lucide-react";
+import { Lock, LogOut, Trash2, Unlock, UserMinus, Users } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import InviteLink from "@/components/InviteLink";
 import { Button, DietMark, Empty, Modal, Notice, Skeleton } from "@/components/ui";
 import { api, type GroupView, type Menu } from "@/lib/api";
-import { qk, useMe } from "@/lib/hooks";
+import { qk, useGroupLive, useMe } from "@/lib/hooks";
 import { cn, inr } from "@/lib/format";
 
 export default function GroupPage() {
   const { id } = useParams<{ id: string }>(); const router = useRouter(); const qc = useQueryClient(); const me = useMe();
-  const g = useQuery({ queryKey: qk.group(id), enabled: !!me.data, retry: false, refetchInterval: 4000, queryFn: () => api.get<GroupView>(`/api/groups/${id}`) });
+  const g = useQuery({ queryKey: qk.group(id), enabled: !!me.data, retry: false, refetchInterval: 15_000, queryFn: () => api.get<GroupView>(`/api/groups/${id}`) });
   const menu = useQuery({ queryKey: ["group-menu", g.data?.restaurant.restaurant_id], enabled: !!g.data, queryFn: () => api.tool<Menu>("get_menu", { restaurant_id: g.data!.restaurant.restaurant_id }) });
-  const [invite, setInvite] = useState<string | null>(null); const [copied, setCopied] = useState(false); const [confirmCancel, setConfirmCancel] = useState(false);
-  useEffect(() => { const t = sessionStorage.getItem(`tg.invite.${id}`); if (t) setInvite(`${window.location.origin}/g/${t}`); }, [id]);
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
+  useGroupLive(me.data ? id : undefined);
   const apply = (d: GroupView) => qc.setQueryData(qk.group(id), d);
   const act = useMutation({ mutationFn: (p: { path: string; method?: "post" | "put" | "del"; body?: unknown }): Promise<unknown> => p.method === "put" ? api.put(p.path, p.body) : p.method === "del" ? api.del(p.path) : api.post(p.path, p.body), onSuccess: (d) => { if (d && typeof d === "object" && "members" in d) apply(d as GroupView); } });
   const setQty = (dish_id: string, quantity: number) => act.mutate({ path: `/api/groups/${id}/items`, method: "put", body: { dish_id, quantity } });
-  const rotate = useMutation({ mutationFn: () => api.post<{ join_token: string }>(`/api/groups/${id}/rotate-link`), onSuccess: (r) => { sessionStorage.setItem(`tg.invite.${id}`, r.join_token); setInvite(`${window.location.origin}/g/${r.join_token}`); } });
   const finalize = useMutation({ mutationFn: () => api.post(`/api/groups/${id}/finalize`), onSuccess: async () => { await qc.invalidateQueries({ queryKey: qk.cart }); router.push("/checkout"); } });
   const leave = useMutation({ mutationFn: () => api.post(`/api/groups/${id}/leave`), onSuccess: () => router.push("/") });
 
@@ -27,7 +27,7 @@ export default function GroupPage() {
   if (!me.data) return <Empty icon={<Users />} title="Log in to see this group" action={<Link href={`/login?next=/groups/${id}`}><Button>Log in</Button></Link>} />;
   if (g.isError || !g.data) return <Empty icon={<Users />} title="Group not found" action={<Link href="/"><Button variant="secondary">Back home</Button></Link>}>It may have been cancelled, or you are not a member.</Empty>;
   const d = g.data; const editable = d.status === "open"; const mine = d.members.find((m) => m.is_you)!; const myQty = new Map(mine.items.map((i) => [i.dish_id, i.quantity]));
-  const err = (act.error ?? rotate.error ?? finalize.error ?? leave.error) as Error | null;
+  const err = (act.error ?? finalize.error ?? leave.error) as Error | null;
   const dishes = (menu.data?.menu ?? []).filter((x) => x.orderable);
 
   return (
@@ -44,11 +44,7 @@ export default function GroupPage() {
         {d.is_host && (
           <section className="rounded-card border border-line bg-paper p-4" aria-labelledby="inv-h">
             <h2 id="inv-h" className="font-bold">Invite friends</h2>
-            {invite ? (
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row"><input readOnly aria-label="Invite link" value={invite} onFocus={(e) => e.currentTarget.select()} className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-cream px-3 text-sm" />
-                <Button variant="secondary" onClick={async () => { await navigator.clipboard?.writeText(invite); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>{copied ? <><Check className="size-4" aria-hidden />Copied</> : <><Copy className="size-4" aria-hidden />Copy link</>}</Button></div>
-            ) : <p className="mt-1 text-sm text-muted">For security the link is shown only once, on the device that created it. Make a new one to share again (the old link stops working).</p>}
-            <button type="button" onClick={() => rotate.mutate()} className="mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-leaf underline-offset-2 hover:underline"><RefreshCw className="size-3.5" aria-hidden />New invite link</button>
+            <div className="mt-2"><InviteLink groupId={id} expiresAt={d.invite_expires_at} onRenewed={() => void qc.invalidateQueries({ queryKey: qk.group(id) })} /></div>
           </section>
         )}
 

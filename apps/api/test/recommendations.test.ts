@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openMeteo, periodAt, recommendNow, type Weather, type WeatherProvider } from "../src/services/recommendations.js";
+import { mealMenu, openMeteo, periodAt, recommendNow, type Weather, type WeatherProvider } from "../src/services/recommendations.js";
 import { updatePreferences } from "../src/services/preferences.js";
 import { evalUser, harness } from "./helpers.js";
 
@@ -85,5 +85,21 @@ describe("Open-Meteo provider", () => {
     expect(await openMeteo((async () => { throw new Error("down"); }) as unknown as typeof fetch).current("A", 1, 1)).toBeNull();
     expect(await openMeteo((async () => ({ ok: false }) as Response) as unknown as typeof fetch).current("B", 1, 1)).toBeNull();
     expect(await openMeteo((async () => body({ temperature_2m: "warm" })) as unknown as typeof fetch).current("C", 1, 1)).toBeNull();
+  });
+});
+
+describe("mealMenu", () => {
+  it("groups the asked-for meal by restaurant, best first, with only policy-eligible dishes", async () => {
+    const { ctx } = await harness();
+    const u = await evalUser(ctx, { diet: "veg", allergens: ["dairy"], city: "Bengaluru" });
+    const r = await mealMenu(ctx, u.userId, { weather: none }, { at: DINNER, period: "breakfast" });
+    expect(r.period).toBe("breakfast");
+    expect(r.restaurants.length).toBeGreaterThan(1);
+    expect(new Set(r.restaurants.map((x) => x.restaurant_id)).size).toBe(r.restaurants.length);
+    for (const x of r.restaurants) {
+      expect(x.dishes.length).toBeGreaterThan(0); expect(x.dishes.length).toBeLessThanOrEqual(4);
+      for (const d of x.dishes) { expect(d.veg_type).toBe("veg"); expect(d.allergens).not.toContain("dairy"); expect(d.restaurant.restaurant_id).toBe(x.restaurant_id); }
+    }
+    expect((await mealMenu(ctx, u.userId, { weather: none }, { at: DINNER })).period).toBe("dinner");
   });
 });

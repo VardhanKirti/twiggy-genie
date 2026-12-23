@@ -150,6 +150,6 @@ export function OrderCard({ order }: { order: NonNullable<AssistantMsg["order"]>
 }
 
 export function Suggestions({ onPick, disabled }: { onPick: (t: string) => void; disabled: boolean }) {
-  const ex = ["Something spicy under ₹300 that arrives in 30 minutes, no peanuts", "Best-rated biryani I can order right now", "What's good for dinner tonight under ₹500?", "Where is my order?"];
+  const ex = ["Something spicy under ₹300 that arrives in 30 minutes, no peanuts", "Best-rated biryani I can order right now", "Kuch teekha mangao, 300 ke andar, bina moongphali", "What's good for dinner tonight under ₹500?", "Where is my order?"];
   return <div className="flex flex-wrap gap-2" role="group" aria-label="Example requests">{ex.map((t) => <button key={t} type="button" disabled={disabled} onClick={() => onPick(t)} className={cn("min-h-11 rounded-full border border-line bg-paper px-3.5 py-1.5 text-left text-sm font-medium hover:border-leaf/50 disabled:opacity-60")}>{t}</button>)}</div>;
 }

@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import ConstraintPassport from "@/components/ConstraintPassport";
 import DishCard from "@/components/DishCard";
-import NowShelf, { ShelfSkeleton } from "@/components/NowShelf";
+import MealGreeting from "@/components/MealGreeting";
 import RestaurantCard from "@/components/RestaurantCard";
+import UsualPrompt from "@/components/UsualPrompt";
 import { Button, Chip, Empty, Notice, Skeleton } from "@/components/ui";
 import { CITIES, CUISINES, api, type CatalogRestaurant, type SearchResult } from "@/lib/api";
 import { prefsActive, useMe, useOrderingPrefs } from "@/lib/hooks";
@@ -88,7 +89,9 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
             <Chip active={openOnly} onClick={() => setOpenOnly(!openOnly)}>Open now</Chip>
           </div>
 
-          {expectUser && !dishMode && !cuisine && (user ? <NowShelf /> : <ShelfSkeleton />)}
+          {user && !dishMode && !cuisine && <UsualPrompt userId={user.user_id} />}
+
+          {expectUser && !dishMode && !cuisine && (user ? <MealGreeting userId={user.user_id} name={user.name} /> : <Skeleton className="h-36" />)}
 
           {dishMode ? (
             <section aria-live="polite" aria-busy={dish.isFetching}>

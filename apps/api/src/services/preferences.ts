@@ -22,7 +22,7 @@ async function row(ctx: Ctx, userId: string) {
   return r ?? { userId, inferenceEnabled: true, favoriteCuisines: [] as string[], avoidCuisines: [] as string[], spicePreference: null as number | null };
 }
 
-export async function getPreferences(ctx: Ctx, userId: string) {
+export async function getPreferences(ctx: Ctx, userId: string, dishLimit = 5) {
   const p = await row(ctx, userId);
   const base = {
     inference_enabled: p.inferenceEnabled,
@@ -59,7 +59,7 @@ export async function getPreferences(ctx: Ctx, userId: string) {
     inferred: {
       based_on_orders: orderIds.size,
       top_cuisines: [...cuisines.entries()].map(([cuisine, s]) => ({ cuisine, orders: s.size })).sort((a, b) => b.orders - a.orders || a.cuisine.localeCompare(b.cuisine)).slice(0, 3),
-      usual_dishes: [...dishesMap.values()].sort((a, b) => b.times - a.times || a.name.localeCompare(b.name)).slice(0, 5),
+      usual_dishes: [...dishesMap.values()].sort((a, b) => b.times - a.times || a.name.localeCompare(b.name)).slice(0, dishLimit),
       typical_spice: spiceQty ? Math.round((spiceSum / spiceQty) * 10) / 10 : null,
       average_order_inr: Math.round([...totals.values()].reduce((a, b) => a + b, 0) / totals.size) / 100,
     },

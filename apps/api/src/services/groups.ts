@@ -1,7 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { evaluateDish, MAX_QTY_PER_LINE } from "@twiggy/core";
 import type { Db } from "../db/client.js";
-import { carts, dishes, groupItems, groupMembers, groupOrders, restaurants, users } from "../db/schema.js";
+import { cartItems, carts, dishes, groupItems, groupMembers, groupOrders, restaurants, users } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { newId, randomToken, sha256 } from "../lib/ids.js";
@@ -20,8 +20,13 @@ import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
  */
 export const MAX_MEMBERS = 10;
 export const GROUP_TTL_HOURS = 3;
+/** The shared link is short-lived: friends join and add for 15 minutes. The host then has the rest of the group's life to check out. */
+export const INVITE_TTL_MINUTES = 15;
 type Group = typeof groupOrders.$inferSelect;
 
+const inviteUntil = (now: Date) => new Date(now.getTime() + INVITE_TTL_MINUTES * 60_000);
+const inviteClosed = (ctx: Ctx, g: Group) => !!g.inviteExpiresAt && g.inviteExpiresAt.getTime() <= ctx.now().getTime();
+const linkExpired = () => new AppError("GROUP_CLOSED", "This invite link has expired. Ask the host for a new one.", { status: "link_expired" }, 409);
 const notFound = () => new AppError("NOT_FOUND", "Group not found.", {}, 404);
 const effectiveStatus = (ctx: Ctx, g: Group) => (["open", "locked"].includes(g.status) && g.expiresAt.getTime() <= ctx.now().getTime() ? "expired" : g.status);
 
@@ -71,10 +76,32 @@ export async function createGroup(ctx: Ctx, hostId: string, restaurantId: string
   const { token, hash } = newToken();
   const id = newId("grp"); const now = ctx.now();
   await ctx.db.transaction(async (tx) => {
-    await tx.insert(groupOrders).values({ id, hostUserId: hostId, restaurantId, city: r.city, tokenHash: hash, status: "open", createdAt: now, expiresAt: new Date(now.getTime() + GROUP_TTL_HOURS * 3600_000) });
+    await tx.insert(groupOrders).values({ id, hostUserId: hostId, restaurantId, city: r.city, tokenHash: hash, status: "open", createdAt: now, expiresAt: new Date(now.getTime() + GROUP_TTL_HOURS * 3600_000), inviteExpiresAt: inviteUntil(now) });
     await tx.insert(groupMembers).values({ groupId: id, userId: hostId, joinedAt: now });
   });
-  return { group_id: id, join_token: token, note: "Shown once. Rotate the link if it leaks." };
+  return { group_id: id, join_token: token, invite_expires_at: inviteUntil(now).toISOString(), note: "Shown once. Valid for 15 minutes; make a new link if it expires or leaks." };
+}
+
+/**
+ * "Want your friends to add to your cart?" The host's cart becomes a shared one: its lines are copied into a group as the host's own
+ * picks, and a 15-minute link is issued. The solo cart is left untouched until checkout, so stopping the share loses nothing.
+ */
+export async function shareCart(ctx: Ctx, hostId: string) {
+  const [cart] = await ctx.db.select().from(carts).where(eq(carts.userId, hostId));
+  const lines = cart ? await ctx.db.select({ dishId: cartItems.dishId, quantity: cartItems.quantity }).from(cartItems).where(eq(cartItems.cartId, cart.id)) : [];
+  if (!cart?.restaurantId || lines.length === 0) throw new AppError("EMPTY_CART", "Add a dish to your cart first, then share it.");
+  const active = await activeGroup(ctx, hostId);
+  if (active.group) throw new AppError("CONFLICT", "You already have a shared cart open.", { group_id: active.group.group_id }, 409);
+  const created = await createGroup(ctx, hostId, cart.restaurantId);
+  for (const l of lines) await setItem(ctx, hostId, created.group_id, l.dishId, l.quantity);
+  return created;
+}
+
+/** The host's shared cart that is still being filled, if any. */
+export async function activeGroup(ctx: Ctx, userId: string) {
+  const rows = await ctx.db.select().from(groupOrders).where(and(eq(groupOrders.hostUserId, userId), inArray(groupOrders.status, ["open", "locked"]))).orderBy(desc(groupOrders.createdAt));
+  const live = rows.find((g) => effectiveStatus(ctx, g) !== "expired");
+  return { group: live ? await getGroup(ctx, userId, live.id) : null };
 }
 
 async function byToken(ctx: Ctx, token: string) {
@@ -89,7 +116,7 @@ export async function previewJoin(ctx: Ctx, userId: string, token: string) {
   const [r] = await ctx.db.select({ name: restaurants.name, cuisine: restaurants.cuisine }).from(restaurants).where(eq(restaurants.id, g.restaurantId));
   const [h] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, g.hostUserId));
   const ids = await memberIds(ctx.db, g.id);
-  return { group_id: g.id, restaurant: { restaurant_id: g.restaurantId, name: r!.name, cuisine: r!.cuisine }, host_name: h!.name, city: g.city, member_count: ids.length, status: effectiveStatus(ctx, g), already_member: ids.includes(userId) };
+  return { group_id: g.id, restaurant: { restaurant_id: g.restaurantId, name: r!.name, cuisine: r!.cuisine }, host_name: h!.name, city: g.city, member_count: ids.length, status: effectiveStatus(ctx, g) === "open" && inviteClosed(ctx, g) ? "link_expired" : effectiveStatus(ctx, g), already_member: ids.includes(userId) };
 }
 
 async function withGroupLock<T>(ctx: Ctx, groupId: string, apply: (locked: Ctx) => Promise<T>) {
@@ -106,6 +133,7 @@ export async function joinGroup(ctx: Ctx, userId: string, token: string) {
     const ids = await memberIds(ctx.db, g.id);
     if (ids.includes(userId)) return { group_id: g.id, already_member: true };
     assertWritable(ctx, g);
+    if (inviteClosed(ctx, g)) throw linkExpired();
     const p = await getProfile(ctx.db, userId);
     if (p.city !== g.city) throw new AppError("CITY_MISMATCH", `This group delivers in ${g.city}; your city is ${p.city}.`);
     if (ids.length >= MAX_MEMBERS) throw new AppError("GROUP_CLOSED", "This group is full.", {}, 409);
@@ -127,6 +155,10 @@ export async function setItem(ctx: Ctx, userId: string, groupId: string, dishId:
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QTY_PER_LINE)
       throw new AppError("INVALID_QUANTITY", `Quantity must be a whole number from 0 to ${MAX_QTY_PER_LINE}.`);
     if (quantity === 0) { await ctx.db.delete(groupItems).where(and(eq(groupItems.groupId, groupId), eq(groupItems.userId, userId), eq(groupItems.dishId, dishId))); return getGroup(ctx, userId, groupId); }
+    if (g.hostUserId !== userId && inviteClosed(ctx, g)) { // friends may still take things off after the window, never add
+      const [have] = await ctx.db.select({ q: groupItems.quantity }).from(groupItems).where(and(eq(groupItems.groupId, groupId), eq(groupItems.userId, userId), eq(groupItems.dishId, dishId)));
+      if (quantity > (have?.q ?? 0)) throw linkExpired();
+    }
     const members = await memberIds(ctx.db, groupId);
     const c = await conflictsFor(ctx.db, dishId, members, ctx);
     if (c.restaurant.id !== g.restaurantId) throw new AppError("DISH_RESTAURANT_MISMATCH", "That dish isn't on this group's restaurant menu.");
@@ -156,7 +188,7 @@ export async function getGroup(ctx: Ctx, userId: string, groupId: string) {
   const totalPaise = items.reduce((s, i) => s + i.price * i.qty, 0);
   return {
     group_id: g.id, status: effectiveStatus(ctx, g), is_host: g.hostUserId === userId, restaurant: { restaurant_id: r!.id, name: r!.name, cuisine: r!.cuisine, is_open: r!.isOpen },
-    city: g.city, expires_at: g.expiresAt.toISOString(), order_id: g.status === "placed" ? g.orderId : null, members, total_inr: totalPaise / 100, max_members: MAX_MEMBERS,
+    city: g.city, expires_at: g.expiresAt.toISOString(), invite_expires_at: g.inviteExpiresAt?.toISOString() ?? null, order_id: g.status === "placed" ? g.orderId : null, members, total_inr: totalPaise / 100, max_members: MAX_MEMBERS,
     rule: "Every dish must be safe for every member. Payment and delivery are simulated; the host checks out for the whole group.",
   };
 }
@@ -179,8 +211,9 @@ export async function rotateLink(ctx: Ctx, userId: string, groupId: string) {
   return withGroupLock(ctx, groupId, async (ctx) => {
     await hostOnly(ctx, userId, groupId);
     const { token, hash } = newToken();
-    await ctx.db.update(groupOrders).set({ tokenHash: hash }).where(eq(groupOrders.id, groupId));
-    return { join_token: token, note: "The previous link no longer works." };
+    const until = inviteUntil(ctx.now());
+    await ctx.db.update(groupOrders).set({ tokenHash: hash, inviteExpiresAt: until }).where(eq(groupOrders.id, groupId));
+    return { join_token: token, invite_expires_at: until.toISOString(), note: "The previous link no longer works. This one is valid for 15 minutes." };
   });
 }
 export async function removeMember(ctx: Ctx, userId: string, groupId: string, memberId: string) {

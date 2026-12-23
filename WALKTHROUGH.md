@@ -43,6 +43,6 @@ Warm search latency on the deployed stack averaged about 1.1 s over 10 calls.
 - **Free hosting:** services sleep after about 15 minutes idle and take about a minute to wake; the first request after a pause can time out. The order simulator catches up when the API wakes.
 - **CI:** the workflow runs lint, type checks, tests, build and the Playwright suite. One browser test was failing because it still expected old error wording; it was updated to the current wording (the plain-text and no-script assertions are unchanged). Check the Actions tab for the latest result.
 - **Not run:** the single-server stack (`docker-compose.prod.yml` with Caddy) and OTLP export to a real collector.
-- **Bonus:** voice and Hinglish ordering are not built. Group orders and time/weather suggestions are.
+- **Bonus:** time/weather suggestions, live group carts, voice and Hinglish ordering are built. Voice depends on the browser's speech service, so demo it in Chrome or Edge.
 - API domain-layer branch coverage is 90.1%, a thin margin over the 90% target (the policy core is 100%).
 - Delivery and payment are simulated, and allergen filtering is dataset metadata, not a guarantee about real kitchens.

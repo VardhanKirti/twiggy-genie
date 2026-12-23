@@ -24,7 +24,7 @@ export default function JoinGroup() {
       <div className="rounded-card border border-line bg-paper p-5 shadow-card">
         <p className="text-lg font-bold">{g.restaurant.name}</p><p className="text-sm text-muted">{g.restaurant.cuisine} · {g.city} · {g.member_count} {g.member_count === 1 ? "person" : "people"} so far</p>
         <p className="mt-3 rounded-xl bg-sage/60 p-3 text-sm">Every dish in a group order must be safe for <b>everyone</b>, so we check each one against your diet and allergens too. Other members never see your allergens. The host checks out for the whole group. Payment and delivery are simulated.</p>
-        {!open && <Notice tone="warn" className="mt-3" title={`This group is ${g.status}`}>You can't join it any more.</Notice>}
+        {!open && <Notice tone="warn" className="mt-3" title={g.status === "link_expired" ? "This invite link has expired" : `This group is ${g.status}`}>{g.status === "link_expired" ? "Links work for 15 minutes. Ask your friend for a new one." : "You can't join it any more."}</Notice>}
         {join.isError && <Notice tone="error" className="mt-3" title="Couldn't join">{(join.error as Error).message}</Notice>}
         <Button className="mt-4 w-full" loading={join.isPending} disabled={!open && !g.already_member} onClick={() => (g.already_member ? router.push(`/groups/${g.group_id}`) : join.mutate())}>{g.already_member ? "Open group" : "Join group order"}</Button>
       </div>

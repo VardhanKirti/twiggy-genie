@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCartUi } from "@/app/providers";
 import { api } from "@/lib/api";
-import { useCart, useMe } from "@/lib/hooks";
+import { useActiveGroup, useCart, useGroupLive, useMe } from "@/lib/hooks";
 import { Wordmark } from "./Logo";
 import { Button } from "./ui";
 
@@ -13,7 +13,8 @@ export default function Header() {
   const me = useMe(); const user = me.data;
   const cart = useCart(!!user); const { setOpen } = useCartUi();
   const qc = useQueryClient(); const router = useRouter(); const path = usePathname();
-  const count = cart.data?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
+  const shared = useActiveGroup(!!user).data; useGroupLive(shared?.group_id);
+  const count = (shared ? shared.members.flatMap((m) => m.items) : cart.data?.items ?? []).reduce((n, i) => n + i.quantity, 0);
   const link = (href: string, label: string, icon: React.ReactNode) => (
     <Link href={href} aria-label={label} aria-current={path === href || path.startsWith(href + "/") ? "page" : undefined}
       className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-semibold hover:bg-sage/70 md:px-3 aria-[current=page]:bg-sage aria-[current=page]:text-leaf-dark">{icon}<span className="hidden md:inline">{label}</span></Link>

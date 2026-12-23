@@ -43,7 +43,7 @@ for (const s of SIZES) {
 
     test("signed-in shopping flow", async ({ page, context }) => {
       await signUp(context, { diet: "nonveg", allergens: [], budget: 5000 });
-      await page.goto("/"); await expect(page.getByRole("region", { name: /^Good for / })).toBeVisible(); await audit(page, `home-in-${s.name}`);
+      await page.goto("/"); await expect(page.getByRole("region", { name: /^It.s a /})).toBeVisible(); await audit(page, `home-in-${s.name}`);
       await openFirstRestaurant(page); await audit(page, `menu-${s.name}`);
       await addFirstDish(page);
       await page.locator("header").getByRole("button", { name: /^Open cart/ }).click(); await expect(page.getByRole("dialog")).toBeVisible(); await audit(page, `cart-drawer-${s.name}`);

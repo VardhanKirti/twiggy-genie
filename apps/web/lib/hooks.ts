@@ -1,23 +1,52 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, type Cart, type Order, type Preferences, type Profile } from "./api";
+import { api, type Cart, type GroupView, type Order, type Preferences, type Profile } from "./api";
 
-export const qk = { groups: ["groups"] as const, group: (id: string) => ["group", id] as const, now: ["now"] as const, me: ["me"] as const, cart: ["cart"] as const, orders: ["orders"] as const, order: (id: string) => ["order", id] as const, prefs: ["prefs"] as const };
+export const qk = { groups: ["groups"] as const, group: (id: string) => ["group", id] as const, now: ["now"] as const, me: ["me"] as const, cart: ["cart"] as const, orders: ["orders"] as const, order: (id: string) => ["order", id] as const, prefs: ["prefs"] as const, activeGroup: ["group-active"] as const };
 
 export function useMe() {
   return useQuery({
     queryKey: qk.me, staleTime: 60_000, retry: false,
-    queryFn: async () => { const r = await api.get<{ user_id: string | null; profile: Profile | null }>("/api/auth/session"); return r.user_id && r.profile ? { user_id: r.user_id, profile: r.profile } : null; },
+    queryFn: async () => { const r = await api.get<{ user_id: string | null; name?: string | null; profile: Profile | null }>("/api/auth/session"); return r.user_id && r.profile ? { user_id: r.user_id, name: r.name ?? null, profile: r.profile } : null; },
   });
 }
 export function useCart(enabled = true) {
   return useQuery({ queryKey: qk.cart, enabled, queryFn: () => api.tool<Cart>("view_cart"), staleTime: 5_000 });
 }
+/** The cart you have shared with friends and are still filling, or null. */
+export const activeGroupQuery = { queryKey: qk.activeGroup, staleTime: 3_000, queryFn: () => api.get<{ group: GroupView | null }>("/api/groups/active").then((r) => r.group) };
+export function useActiveGroup(enabled = true) {
+  return useQuery({ ...activeGroupQuery, enabled, refetchInterval: (q) => (q.state.data ? 15_000 : false) }); // live updates come from useGroupLive
+}
+/** Re-reads the group the moment the server says it changed, so friends' additions appear without a refresh. */
+export function useGroupLive(groupId: string | undefined) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!groupId) return;
+    const es = new EventSource(`/api/groups/${groupId}/stream`);
+    const reread = () => { void qc.invalidateQueries({ queryKey: qk.group(groupId) }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); };
+    es.addEventListener("group", reread);
+    es.addEventListener("end", () => { es.close(); reread(); });
+    return () => es.close();
+  }, [groupId, qc]);
+}
 export function useCartMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ tool, args }: { tool: string; args: Record<string, unknown> }) => api.tool<Cart>(tool, args),
+    mutationFn: async ({ tool, args }: { tool: string; args: Record<string, unknown> }) => {
+      // While the cart is shared, "Add" on a menu must land in the shared cart, or checkout would silently drop it.
+      if (tool === "add_to_cart") {
+        const g = await qc.fetchQuery(activeGroupQuery).catch(() => null);
+        if (g?.status === "open" && g.restaurant.restaurant_id === args.restaurant_id) {
+          const have = g.members.find((m) => m.is_you)?.items.find((i) => i.dish_id === args.dish_id)?.quantity ?? 0;
+          await api.put(`/api/groups/${g.group_id}/items`, { dish_id: args.dish_id, quantity: have + Number(args.quantity ?? 1) });
+          void qc.invalidateQueries({ queryKey: qk.activeGroup });
+          return api.tool<Cart>("view_cart");
+        }
+      }
+      return api.tool<Cart>(tool, args);
+    },
     onSuccess: (cart) => qc.setQueryData(qk.cart, cart),
     onSettled: () => { void qc.invalidateQueries({ queryKey: qk.cart }); },
   });

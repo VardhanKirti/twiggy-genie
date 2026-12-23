@@ -13,6 +13,9 @@ const ALIASES: Record<string, Allergen[]> = {
   almond: ["tree_nut"], almonds: ["tree_nut"], cashew: ["tree_nut"], cashews: ["tree_nut"],
   walnut: ["tree_nut"], walnuts: ["tree_nut"], pistachio: ["tree_nut"], pistachios: ["tree_nut"], hazelnut: ["tree_nut"],
   nut: ["peanut", "tree_nut"], nuts: ["peanut", "tree_nut"],
+  // Hinglish / Hindi, as people say them out loud
+  moongphali: ["peanut"], mungfali: ["peanut"], moongfali: ["peanut"], "मूंगफली": ["peanut"], badam: ["tree_nut"], kaju: ["tree_nut"], akhrot: ["tree_nut"], pista: ["tree_nut"],
+  doodh: ["dairy"], dahi: ["dairy"], "दूध": ["dairy"], anda: ["egg"], ande: ["egg"], "अंडा": ["egg"], gehu: ["gluten"], gehun: ["gluten"], jhinga: ["shellfish"],
   egg: ["egg"], eggs: ["egg"],
   shellfish: ["shellfish"], prawn: ["shellfish"], prawns: ["shellfish"], shrimp: ["shellfish"],
   crab: ["shellfish"], lobster: ["shellfish"], seafood: ["shellfish"],

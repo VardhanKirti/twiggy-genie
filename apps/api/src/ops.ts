@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Ctx } from "./lib/ctx.js";
 import { AppError } from "./lib/errors.js";
 import { mutateCart, viewCart } from "./services/cart.js";
+import { mutateShared } from "./services/groups.js";
 import { getMenu, searchRestaurants } from "./services/catalog.js";
 import { placeOrder, previewOrder } from "./services/checkout.js";
 import { cancelOrder, getOrder, listOrders } from "./services/orders.js";
@@ -118,7 +119,7 @@ const defs = [
         if (d && d.r !== a.restaurant_id) throw new AppError("DISH_RESTAURANT_MISMATCH", `Dish ${a.dish_id} does not belong to ${a.restaurant_id}.`);
       }
       const cap = rupees(a.max_total_inr);
-      return mutateCart(ctx, uid, { kind: "add", dishId: a.dish_id, qty: a.quantity ?? a.qty ?? 1 }, { ...safetyOptions(a), maxTotalPaise: cap });
+      return mutateShared(ctx, uid, { kind: "add", dishId: a.dish_id, qty: a.quantity ?? a.qty ?? 1 }, { ...safetyOptions(a), maxTotalPaise: cap });
     },
   },
   {
@@ -126,19 +127,19 @@ const defs = [
     description: "Set the quantity (1–25) of a dish already in the cart (\"make it two\"). Re-checks all policy. Use remove_from_cart to delete a line.",
     input: { ...safetyInputs, max_total_inr: z.number().positive().multipleOf(0.01).optional(), dish_id: z.string().regex(/^D\d{4}$/), quantity: z.number().int() },
     output: CartOut,
-    run: (ctx: Ctx, uid: string, a: SafetyInput & { dish_id: string; quantity: number }) => mutateCart(ctx, uid, { kind: "set", dishId: a.dish_id, qty: a.quantity }, safetyOptions(a)),
+    run: (ctx: Ctx, uid: string, a: SafetyInput & { dish_id: string; quantity: number }) => mutateShared(ctx, uid, { kind: "set", dishId: a.dish_id, qty: a.quantity }, safetyOptions(a)),
   },
   {
     name: "remove_from_cart", title: "Remove a dish from the cart", kind: "write", idempotent: false,
     description: "Remove a dish line from the cart.",
     input: { dish_id: z.string().regex(/^D\d{4}$/) }, output: CartOut,
-    run: (ctx: Ctx, uid: string, a: { dish_id: string }) => mutateCart(ctx, uid, { kind: "remove", dishId: a.dish_id }),
+    run: (ctx: Ctx, uid: string, a: { dish_id: string }) => mutateShared(ctx, uid, { kind: "remove", dishId: a.dish_id }),
   },
   {
     name: "replace_cart_item", title: "Swap one cart dish for another", kind: "write", idempotent: false,
     description: "Replace a dish in the cart with another (quantity carried over), e.g. swap for something less spicy. Only call after the user chose the replacement.",
     input: { ...safetyInputs, max_total_inr: z.number().positive().multipleOf(0.01).optional(), old_dish_id: z.string().regex(/^D\d{4}$/), new_dish_id: z.string().regex(/^D\d{4}$/) }, output: CartOut,
-    run: (ctx: Ctx, uid: string, a: SafetyInput & { old_dish_id: string; new_dish_id: string }) => mutateCart(ctx, uid, { kind: "replace", oldDishId: a.old_dish_id, newDishId: a.new_dish_id }, safetyOptions(a)),
+    run: (ctx: Ctx, uid: string, a: SafetyInput & { old_dish_id: string; new_dish_id: string }) => mutateShared(ctx, uid, { kind: "replace", oldDishId: a.old_dish_id, newDishId: a.new_dish_id }, safetyOptions(a)),
   },
   {
     name: "clear_cart", title: "Empty the cart", kind: "destructive", idempotent: true,

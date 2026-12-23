@@ -1,7 +1,7 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, type Cart, type GroupView, type Order, type Preferences, type Profile } from "./api";
+import { ApiError, api, type Cart, type GroupView, type Order, type Preferences, type Profile } from "./api";
 
 export const qk = { groups: ["groups"] as const, group: (id: string) => ["group", id] as const, now: ["now"] as const, me: ["me"] as const, cart: ["cart"] as const, orders: ["orders"] as const, order: (id: string) => ["order", id] as const, prefs: ["prefs"] as const, activeGroup: ["group-active"] as const };
 
@@ -25,30 +25,39 @@ export function useGroupLive(groupId: string | undefined) {
   useEffect(() => {
     if (!groupId) return;
     const es = new EventSource(`/api/groups/${groupId}/stream`);
-    const reread = () => { void qc.invalidateQueries({ queryKey: qk.group(groupId) }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); };
+    const reread = () => { void qc.invalidateQueries({ queryKey: qk.group(groupId) }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); void qc.invalidateQueries({ queryKey: qk.cart }); };
     es.addEventListener("group", reread);
     es.addEventListener("end", () => { es.close(); reread(); });
     return () => es.close();
   }, [groupId, qc]);
 }
+/**
+ * What the cart button and bar should show. A shared cart stands for the host's own cart only when both are for the same restaurant;
+ * otherwise both are real and both are counted, so a dish can never be added somewhere the user cannot see it.
+ */
+export function cartSummary(cart: Cart | undefined, shared: GroupView | null | undefined) {
+  const own = cart?.items ?? [];
+  const separate = !!shared && own.length > 0 && cart?.restaurant?.restaurant_id !== shared.restaurant.restaurant_id;
+  const lines = shared ? [...shared.members.flatMap((m) => m.items), ...(separate ? own : [])] : own;
+  return { separate, count: lines.reduce((n, i) => n + i.quantity, 0), total: (shared?.total_inr ?? 0) + (!shared || separate ? cart?.total_inr ?? 0 : 0) };
+}
 export function useCartMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tool, args }: { tool: string; args: Record<string, unknown> }) => {
-      // While the cart is shared, "Add" on a menu must land in the shared cart, or checkout would silently drop it.
-      if (tool === "add_to_cart") {
-        const g = await qc.fetchQuery(activeGroupQuery).catch(() => null);
-        if (g?.status === "open" && g.restaurant.restaurant_id === args.restaurant_id) {
-          const have = g.members.find((m) => m.is_you)?.items.find((i) => i.dish_id === args.dish_id)?.quantity ?? 0;
-          await api.put(`/api/groups/${g.group_id}/items`, { dish_id: args.dish_id, quantity: have + Number(args.quantity ?? 1) });
-          void qc.invalidateQueries({ queryKey: qk.activeGroup });
-          return api.tool<Cart>("view_cart");
-        }
+      try { return await api.tool<Cart>(tool, args); }
+      catch (e) {
+        // The server keeps a shared cart in step. The one case it can't: your own cart is from elsewhere, so the dish goes only into the share.
+        if (tool !== "add_to_cart" || !(e instanceof ApiError && e.code === "MULTI_RESTAURANT_CART")) throw e;
+        const g = await qc.fetchQuery({ ...activeGroupQuery, staleTime: 0 }).catch(() => null);
+        if (g?.status !== "open" || g.restaurant.restaurant_id !== args.restaurant_id) throw e;
+        const have = g.members.find((m) => m.is_you)?.items.find((i) => i.dish_id === args.dish_id)?.quantity ?? 0;
+        await api.put(`/api/groups/${g.group_id}/items`, { dish_id: args.dish_id, quantity: have + Number(args.quantity ?? 1) });
+        return api.tool<Cart>("view_cart");
       }
-      return api.tool<Cart>(tool, args);
     },
     onSuccess: (cart) => qc.setQueryData(qk.cart, cart),
-    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.cart }); },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); },
   });
 }
 export function useOrders(enabled = true) {

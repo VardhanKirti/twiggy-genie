@@ -8,7 +8,7 @@ import { AppError } from "../lib/errors.js";
 import { STAGE_SECONDS } from "../lib/lifecycle.js";
 import { canonicalJson, newId, randomToken, sha256 } from "../lib/ids.js";
 import { ensureCart, hardCap, tightenRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
-import { validateGroupCheckout } from "./groups.js";
+import { assertShareIncluded, validateGroupCheckout } from "./groups.js";
 import { constraintsFor, lockedProfile, type ProfileRow } from "./profile.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -34,6 +34,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: RequestConstr
     const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise);
     const lines = await loadLines(tx, cart.id);
     if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
+    else await assertShareIncluded(tx, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
     const safety = tightenRequest(cart.requestSafety, opts);
     const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cap ?? undefined });
     const ev = evaluateCart(cons, toPolicyLines(lines));
@@ -128,6 +129,7 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
 
     const lines = await loadLines(tx, cart.id);
     if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
+    else await assertShareIncluded(tx, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
     if (snapshotHash(userId, cart.id, cart.version, lines, profile, cart.maxTotalPaise, cart.requestSafety, cart.groupId) !== conf.snapshotHash)
       throw new AppError("CONFIRMATION_STALE", "Prices, availability or your profile changed. Call preview_order again.");
 

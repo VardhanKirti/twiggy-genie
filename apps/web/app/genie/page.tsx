@@ -60,11 +60,11 @@ export default function GeniePage() {
     for await (const e of streamChat({ conversation_id: cid, ...input }, ctl.signal)) {
       if (e.type === "start") { cid = e.conversation_id; setConv(cid); continue; }
       setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" ? applyEvent(m, e) : m)));
-      if (e.type === "cart" || e.type === "preview" || e.type === "order") void qc.invalidateQueries({ queryKey: qk.cart });
+      if (e.type === "cart" || e.type === "preview" || e.type === "order") { void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); }
       if (e.type === "order") void qc.invalidateQueries({ queryKey: qk.orders });
     }
     setMsgs((all) => all.map((m) => (m.id === aid && m.role === "assistant" && !m.done ? { ...m, done: true } : m)));
-    void qc.invalidateQueries({ queryKey: qk.cart });
+    void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup });
     setBusy(false); abort.current = null;
   }, [busy, conv, qc, aloud]);
   sendRef.current = (i) => void send(i);

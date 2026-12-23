@@ -8,9 +8,19 @@ export interface Signup { diet?: string; allergens?: string[]; city?: string; bu
 /** Creates an account through the real signup API; the httpOnly session cookie lands in the browser context. */
 export async function signUp(ctx: BrowserContext, o: Signup = {}) {
   const email = uniqueEmail();
-  const r = await ctx.request.post("/api/auth/signup", {
-    data: { email, password: "correct-horse-9", name: "E2E User", profile: { diet: o.diet ?? "veg", allergens: o.allergens ?? ["peanut"], city: o.city ?? "Bengaluru", ...(o.budget ? { default_budget: o.budget } : {}) } },
-  });
+  const post = () => {
+    return ctx.request.post("/api/auth/signup", {
+      data: { email, password: "correct-horse-9", name: "E2E User", profile: { diet: o.diet ?? "veg", allergens: o.allergens ?? ["peanut"], city: o.city ?? "Bengaluru", ...(o.budget ? { default_budget: o.budget } : {}) } },
+    });
+  };
+  let r = await post();
+  // Signup is rate limited (20 a minute) and the whole suite can outrun it: wait it out rather than weaken the limit.
+  if (r.status() === 429) {
+    const wait = Number(r.headers()["retry-after"] ?? 60) + 1;
+    base.setTimeout(base.info().timeout + wait * 1000);
+    await new Promise((done) => setTimeout(done, wait * 1000));
+    r = await post();
+  }
   expect(r.status()).toBe(201);
   return { email };
 }

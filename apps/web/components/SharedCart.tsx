@@ -10,10 +10,10 @@ import InviteLink from "./InviteLink";
 import { Button, Notice } from "./ui";
 
 /** The cart while it is shared: everyone's dishes, live, with the link to hand out. */
-export default function SharedCart({ group, onNavigate }: { group: GroupView; onNavigate?: (() => void) | undefined }) {
+export default function SharedCart({ group, onNavigate, replacesOwnCart = false }: { group: GroupView; onNavigate?: (() => void) | undefined; replacesOwnCart?: boolean }) {
   const qc = useQueryClient(); const router = useRouter();
   useGroupLive(group.group_id);
-  const reread = () => { void qc.invalidateQueries({ queryKey: qk.activeGroup }); };
+  const reread = () => { void qc.invalidateQueries({ queryKey: qk.activeGroup }); void qc.invalidateQueries({ queryKey: qk.cart }); };
   const act = useMutation({
     mutationFn: (p: { dish_id: string; quantity: number }) => api.put(`/api/groups/${group.group_id}/items`, p), onSettled: reread,
   });
@@ -25,8 +25,8 @@ export default function SharedCart({ group, onNavigate }: { group: GroupView; on
   const err = (act.error ?? checkout.error ?? stop.error) as Error | null;
   const friends = group.members.length - 1;
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+    <div className={replacesOwnCart ? "flex flex-col" : "flex h-full flex-col"}>
+      <div className={replacesOwnCart ? "space-y-4 p-5" : "flex-1 space-y-4 overflow-y-auto p-5"}>
         <div>
           <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-leaf"><Users className="size-3.5" aria-hidden />Shared cart · live</p>
           <Link href={`/r/${group.restaurant.restaurant_id}`} onClick={onNavigate} className="block font-display text-lg font-bold hover:underline">{group.restaurant.name}</Link>
@@ -55,6 +55,7 @@ export default function SharedCart({ group, onNavigate }: { group: GroupView; on
       </div>
       <div className="space-y-2 border-t border-line bg-cream p-5">
         <div className="flex items-center justify-between text-lg font-bold"><span>Total for everyone</span><span className="tabular-nums">{inr(group.total_inr)}</span></div>
+        {replacesOwnCart && <p className="text-sm text-muted">Checking out the shared cart replaces your own cart above.</p>}
         <Button className="w-full" onClick={() => checkout.mutate()} loading={checkout.isPending} disabled={group.total_inr === 0}>Checkout for everyone</Button>
         <button type="button" onClick={() => stop.mutate()} className="min-h-11 w-full text-center text-sm font-medium text-muted underline-offset-2 hover:underline">Stop sharing (keeps your own cart as it was)</button>
       </div>

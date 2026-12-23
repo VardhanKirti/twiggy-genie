@@ -5,19 +5,31 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCartUi } from "@/app/providers";
 import { ApiError, api } from "@/lib/api";
-import { qk, useActiveGroup, useCart, useCartMutation, useGroupLive, useMe } from "@/lib/hooks";
+import { cartSummary, qk, useActiveGroup, useCart, useCartMutation, useGroupLive, useMe } from "@/lib/hooks";
 import { inr } from "@/lib/format";
 import SharedCart from "./SharedCart";
 import { DietMark, Empty, Modal, Notice, Skeleton, Button } from "./ui";
 
 export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
-  const me = useMe(); const cart = useCart(); const mut = useCartMutation(); const shared = useActiveGroup(!!me.data); const qc = useQueryClient();
+  const me = useMe(); const cart = useCart(); const shared = useActiveGroup(!!me.data).data;
+  if (!shared) return <OwnCart onNavigate={onNavigate} />;
+  if (!cartSummary(cart.data, shared).separate) return <SharedCart group={shared} onNavigate={onNavigate} />;
+  // Own cart from one restaurant and a shared cart from another: show both, own cart (what was just added) first.
+  return (
+    <div className="h-full overflow-y-auto">
+      <OwnCart onNavigate={onNavigate} shared />
+      <div className="border-t-4 border-line"><SharedCart group={shared} onNavigate={onNavigate} replacesOwnCart /></div>
+    </div>
+  );
+}
+
+function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | undefined; shared?: boolean }) {
+  const me = useMe(); const cart = useCart(); const mut = useCartMutation(); const qc = useQueryClient();
   const share = useMutation({
     mutationFn: () => api.post<{ group_id: string; join_token: string }>("/api/groups/from-cart"),
     onSuccess: async (g) => { sessionStorage.setItem(`tg.invite.${g.group_id}`, g.join_token); await qc.invalidateQueries({ queryKey: qk.activeGroup }); },
   });
   const c = cart.data;
-  if (shared.data) return <SharedCart group={shared.data} onNavigate={onNavigate} />;
   if (cart.isLoading) return <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-16" /><Skeleton className="h-16" /></div>;
   if (cart.isError) return <div className="p-5"><Notice tone="error" title="Couldn't load your cart">{(cart.error as Error).message}</Notice></div>;
   if (!c || c.items.length === 0)
@@ -25,10 +37,10 @@ export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
   const act = (tool: string, args: Record<string, unknown>) => mut.mutate({ tool, args });
   const err = mut.error instanceof ApiError ? mut.error : null;
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+    <div className={shared ? "flex flex-col" : "flex h-full flex-col"}>
+      <div className={shared ? "space-y-4 p-5" : "flex-1 space-y-4 overflow-y-auto p-5"}>
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted">From</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">{shared ? "Your own cart · from" : "From"}</p>
           <Link href={`/r/${c.restaurant?.restaurant_id}`} onClick={onNavigate} className="inline-flex min-h-11 items-center font-display text-lg font-bold hover:underline">{c.restaurant?.name}</Link>
         </div>
         {err && <Notice tone="error" title="That change was blocked">{err.message}</Notice>}
@@ -52,12 +64,12 @@ export function CartPanel({ onNavigate }: { onNavigate?: () => void }) {
             </li>
           ))}
         </ul>
-        <div className="rounded-xl border border-dashed border-leaf/60 bg-sage/40 p-3">
+        {me.data && !shared && <div className="rounded-xl border border-dashed border-leaf/60 bg-sage/40 p-3">
           <p className="text-sm font-semibold">Want your friends to add items to your cart?</p>
           <p className="text-xs text-muted">Make a link that works for 15 minutes. Their picks appear here as they add them.</p>
           <Button variant="secondary" className="mt-2 w-full" onClick={() => share.mutate()} loading={share.isPending}><Users className="size-4" aria-hidden />Generate invite link</Button>
           {share.isError && <p className="mt-1 text-sm text-chili">{(share.error as Error).message}</p>}
-        </div>
+        </div>}
         {c.issues.length > 0 && (
           <Notice tone="warn" title="Needs attention before you can order">
             <ul className="mt-1 list-disc space-y-0.5 pl-4">{c.issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
@@ -97,12 +109,12 @@ export function MobileCartBar() {
   const me = useMe(); const cart = useCart(!!me.data); const shared = useActiveGroup(!!me.data).data; const { setOpen } = useCartUi(); const path = usePathname();
   useGroupLive(shared?.group_id);
   const c = cart.data;
-  const n = shared ? shared.members.flatMap((m) => m.items).reduce((s, i) => s + i.quantity, 0) : c?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  const { separate, count: n, total } = cartSummary(c, shared);
   if (!c || n === 0 || path.startsWith("/checkout") || path.startsWith("/login") || path.startsWith("/signup")) return null;
   return (
     <div className="fixed inset-x-3 bottom-3 z-30 lg:hidden">
       <button type="button" onClick={() => setOpen(true)} className="flex min-h-14 w-full items-center justify-between rounded-2xl bg-leaf px-5 text-white shadow-2xl">
-        <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {shared ? `${shared.restaurant.name} (shared)` : c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(shared ? shared.total_inr : c.total_inr)} ›</span>
+        <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {separate ? "2 carts" : shared ? `${shared.restaurant.name} (shared)` : c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(total)} ›</span>
       </button>
     </div>
   );

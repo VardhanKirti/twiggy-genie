@@ -1,7 +1,7 @@
-import { eq, inArray, and, isNull } from "drizzle-orm";
+import { eq, inArray, and, isNull, ne } from "drizzle-orm";
 import { estimateEta, evaluateCart, stricterDiet, type RequestConstraints, type CartLineInput, type Violation } from "@twiggy/core";
 import type { Db } from "../db/client.js";
-import { cartItems, carts, confirmations, dishes, restaurants } from "../db/schema.js";
+import { cartItems, carts, confirmations, dishes, groupItems, groupOrders, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError, type ErrorCode } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
@@ -135,6 +135,10 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Req
         restaurantId, version: cart.version + 1, updatedAt: ctx.now(),
         groupId: null, requestSafety: current.size ? safety : {}, maxTotalPaise: current.size ? (cap ?? null) : null,
       }).where(eq(carts.id, cart.id));
+      // Changing the cart after "Checkout for everyone" backs out of it. If friends have dishes in it, the shared cart opens again
+      // instead of vanishing and leaving them stuck.
+      if (cart.groupId && (await tx.select({ d: groupItems.dishId }).from(groupItems).where(and(eq(groupItems.groupId, cart.groupId), ne(groupItems.userId, userId))).limit(1)).length)
+        await tx.update(groupOrders).set({ status: "open" }).where(and(eq(groupOrders.id, cart.groupId), eq(groupOrders.status, "checkout")));
       // Any cart change invalidates outstanding confirmations.
       await tx.update(confirmations).set({ supersededAt: ctx.now() })
         .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));

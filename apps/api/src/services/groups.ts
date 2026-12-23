@@ -5,7 +5,7 @@ import { cartItems, carts, dishes, groupItems, groupMembers, groupOrders, restau
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { newId, randomToken, sha256 } from "../lib/ids.js";
-import { mutateCart } from "./cart.js";
+import { mutateCart, viewCart, type CartOp } from "./cart.js";
 import type { Tx } from "./checkout.js";
 import { toPolicyDish, toPolicyRestaurant } from "./catalog.js";
 import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
@@ -73,6 +73,13 @@ export async function createGroup(ctx: Ctx, hostId: string, restaurantId: string
   const p = await getProfile(ctx.db, hostId);
   if (r.city !== p.city) throw new AppError("CITY_MISMATCH", `This restaurant is in ${r.city}; you deliver to ${p.city}.`);
   if (!r.isOpen) throw new AppError("RESTAURANT_CLOSED", "This restaurant is closed and cannot take orders.");
+  // One shared cart at a time: a second one would hide the first, along with the friends in it.
+  const current = (await activeGroup(ctx, hostId)).group;
+  if (current) {
+    if (current.restaurant.restaurant_id === restaurantId) return { group_id: current.group_id, ...(await rotateLink(ctx, hostId, current.group_id)) };
+    if (current.members.length > 1) throw new AppError("CONFLICT", `Your friends are still in your shared cart at ${current.restaurant.name}. Stop sharing it before starting another.`, { group_id: current.group_id }, 409);
+    await cancelGroup(ctx, hostId, current.group_id);
+  }
   const { token, hash } = newToken();
   const id = newId("grp"); const now = ctx.now();
   await ctx.db.transaction(async (tx) => {
@@ -97,10 +104,51 @@ export async function shareCart(ctx: Ctx, hostId: string) {
   return created;
 }
 
+/**
+ * Cart changes from a menu, Genie or MCP by a host who is sharing that restaurant's cart reach the shared cart too, so no surface
+ * shows a different cart. Both happen or neither: a dish unsafe for a friend is refused. Emptying your own cart leaves the share alone.
+ */
+export async function mutateShared(ctx: Ctx, userId: string, op: Exclude<CartOp, { kind: "clear" }>, opts: Parameters<typeof mutateCart>[3] = {}) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    const before = await viewCart(tx, userId);
+    const after = await mutateCart(scoped, userId, op, opts);
+    const g = (await activeGroup(scoped, userId)).group;
+    if (g?.status !== "open") return after;
+    const lines = (c: typeof after) => new Map(c.restaurant?.restaurant_id === g.restaurant.restaurant_id ? c.items.map((i) => [i.dish_id, i.quantity]) : []);
+    const was = lines(before), now = lines(after);
+    const mine = new Map(g.members.find((m) => m.is_you)!.items.map((i) => [i.dish_id, i.quantity]));
+    for (const dishId of new Set([...was.keys(), ...now.keys()])) {
+      const change = (now.get(dishId) ?? 0) - (was.get(dishId) ?? 0);
+      if (change) await setItem(scoped, userId, g.group_id, dishId, Math.max(0, (mine.get(dishId) ?? 0) + change));
+    }
+    return after;
+  });
+}
+
+/** An order of your own cart must not silently leave out what is in your open shared cart for the same restaurant. */
+export async function assertShareIncluded(tx: Tx, hostId: string, restaurantId: string | null, now: Date, lines: { dishId: string; quantity: number }[]) {
+  const open = await tx.select().from(groupOrders).where(and(eq(groupOrders.hostUserId, hostId), inArray(groupOrders.status, ["open", "locked"])));
+  for (const g of open) {
+    if (g.expiresAt.getTime() <= now.getTime() || (restaurantId && g.restaurantId !== restaurantId)) continue;
+    if (g.inviteExpiresAt && g.inviteExpiresAt <= now && (await memberIds(tx, g.id)).length < 2) continue;
+    const shared = await totalsByDish(tx, g.id);
+    const own = new Map(lines.map((l) => [l.dishId, l.quantity]));
+    if (shared.size && (shared.size !== own.size || [...shared].some(([d, q]) => own.get(d) !== q)))
+      throw new AppError("GROUP_CONFLICT", "Your shared cart is still open and differs from your own cart. Use \"Checkout for everyone\" in the cart, or stop sharing first.", { group_id: g.id }, 409);
+  }
+}
+
 /** The host's shared cart that is still being filled, if any. */
 export async function activeGroup(ctx: Ctx, userId: string) {
   const rows = await ctx.db.select().from(groupOrders).where(and(eq(groupOrders.hostUserId, userId), inArray(groupOrders.status, ["open", "locked"]))).orderBy(desc(groupOrders.createdAt));
-  const live = rows.find((g) => effectiveStatus(ctx, g) !== "expired");
+  // A link that ran out with nobody joining is not a shared cart any more: it must not stand in for the host's own cart.
+  let live: Group | undefined;
+  for (const g of rows) {
+    if (effectiveStatus(ctx, g) === "expired") continue;
+    if (inviteClosed(ctx, g) && (await memberIds(ctx.db, g.id)).length < 2) continue;
+    live = g; break;
+  }
   return { group: live ? await getGroup(ctx, userId, live.id) : null };
 }
 

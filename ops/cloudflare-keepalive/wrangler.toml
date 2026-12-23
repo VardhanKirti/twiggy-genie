@@ -1,0 +1,10 @@
+# Optional: only needed if you deploy with the wrangler CLI instead of pasting worker.js in the Cloudflare dashboard.
+name = "twiggy-keepalive"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+API_URL = "https://twiggy-api-7oay.onrender.com"

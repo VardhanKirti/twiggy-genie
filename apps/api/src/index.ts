@@ -3,7 +3,8 @@ import { seed } from "./db/seed.js";
 import { loadEnv } from "./env.js";
 import { systemCtx } from "./lib/ctx.js";
 import { buildApp } from "./http/app.js";
-import { advanceDueOrders } from "./services/orders.js";
+import { simulatorTick } from "./services/orders.js";
+import { purgeExpiredVisitorData } from "./services/retention.js";
 import { AiSdkLlm, llmConfigFromEnv } from "./agent/llm.js";
 import { initTelemetry } from "./lib/telemetry.js";
 
@@ -20,11 +21,22 @@ const app = await buildApp({ ctx, webOrigin: env.WEB_ORIGIN, allowedOrigins: env
 let running = false;
 const worker = setInterval(async () => {
   if (running) return; running = true;
-  try { await advanceDueOrders(ctx); } catch (e) { app.log.error({ err: (e as Error).message }, "simulator tick failed"); } finally { running = false; }
+  try { await simulatorTick(ctx); } catch (e) { app.log.error({ err: (e as Error).message }, "simulator tick failed"); } finally { running = false; }
 }, 1000);
+
+// Public-demo retention: once at boot, then daily. Rolling by account age, so nothing fresh is ever removed.
+let retention: NodeJS.Timeout | undefined;
+if (env.RETENTION_DAYS > 0) {
+  const purge = async () => {
+    try { const r = await purgeExpiredVisitorData(ctx, env.RETENTION_DAYS); if (r.users || r.audit_events) app.log.info({ ...r, days: env.RETENTION_DAYS }, "retention purge"); }
+    catch (e) { app.log.error({ err: (e as Error).message }, "retention purge failed"); }
+  };
+  void purge();
+  retention = setInterval(purge, 24 * 3600 * 1000);
+}
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });
 app.log.info({ seeded: rep, simSpeed: env.SIM_SPEED, tracing: otel.enabled }, "twiggy api ready");
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void otel.shutdown().catch(() => undefined).finally(() => process.exit(0)); });
-const stop = async () => { clearInterval(worker); await app.close(); await h.close(); process.exit(0); };
+const stop = async () => { clearInterval(worker); if (retention) clearInterval(retention); await app.close(); await h.close(); process.exit(0); };
 process.on("SIGINT", stop); process.on("SIGTERM", stop);

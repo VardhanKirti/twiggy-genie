@@ -2,7 +2,65 @@
 
 Two ways: **Option A, Render + Neon** (below) or **Option B, one small server** (further down).
 
-## Option A: Render + Neon (about 30 minutes)
+## Portfolio mode: free, always on (recommended)
+
+For a public demo that must stay up indefinitely at no cost, with few visitors. Four free services, each doing the one job it is good at:
+
+| Piece | Where | Job |
+|---|---|---|
+| Website | **Vercel** (free Hobby) | Never sleeps. Serves the pages and proxies `/api/*` to the API. |
+| API + MCP | **Render** (free web service) | The only service in the Render workspace, kept awake around the clock. |
+| Database | **Neon** (free) | Sleeps when nobody is using it and wakes in about a second. |
+| Keep-alive | **Cloudflare Worker** (free) + UptimeRobot (free, second pinger) | Calls `/health` every 5 minutes. |
+
+Visitor data (accounts, carts, orders, chats) is deleted automatically **7 days after the account was created**, so the database stays tiny. The catalogue (120 restaurants, 3,000 dishes) is never touched.
+
+### The arithmetic (limits taken from each provider's documentation on 2026-12-23)
+Assumption: a portfolio with up to about 50 visits a day, each a few minutes of use.
+
+| Limit | Allowance | This setup uses | Result |
+|---|---|---|---|
+| Render free hours, per workspace | 750 a month; sleeping services use none; at zero the services are suspended until next month | One API awake 24/7: 744 hours in a 31-day month | Fits, but only if the API is the **only** free service in that workspace. |
+| Neon compute | 100 compute-hours a month (0.25 CU for 400 awake hours); suspends after 5 minutes idle | The database wakes only for real use. A visit costs about 10 minutes awake, which is 0.04 compute-hours. 50 visits a day is about 62 a month | Fits. The break-even is about 80 separate visits a day. |
+| Neon storage / transfer | 1 GB / 5 GB a month | Catalogue plus 7 days of visitor data is tens of MB | Fits. |
+| Vercel Hobby bandwidth | 100 GB a month | 50 visits a day at about 2 MB is about 3 GB | Fits. |
+| Cloudflare Worker | 100,000 requests a day, 5 cron triggers, 10 ms CPU | 288 pings a day, one trigger; waiting for the network does not count as CPU | Fits. |
+
+Why this works: the API does **not** touch the database while idle (its order worker used to query every second, which would have kept Neon awake all month and used about 186 of the 100 hours). The keep-alive calls `/health`, and Render's own health check also uses `/health`, because `/ready` queries the database.
+
+### Steps (about 30 minutes)
+**1. Neon: cap the compute size.** Neon Console, your project, the branch, **Compute**, set **Min 0.25** and **Max 0.25**, save. This stops autoscaling from using more than 0.25 CU. The connection string stays as it is.
+
+**2. Render: keep only the API.**
+* Open `twiggy-api` > **Environment** and add `RETENTION_DAYS` = `7`.
+* **Settings** > **Health Check Path** = `/health`.
+* After Vercel works (step 3), open `twiggy-web` > **Settings** > **Suspend Service**, then delete it. Free hours are shared by the whole workspace.
+
+**3. Vercel: the website.**
+* Sign up at vercel.com with GitHub, then **Add New > Project** and pick the `twiggy-genie` repo.
+* **Root Directory:** `apps/web`. Keep **Include source files outside of the Root Directory** switched on.
+* **Environment Variables:** `API_ORIGIN` = `https://twiggy-api-7oay.onrender.com` (no trailing slash).
+* Deploy. Note the address Vercel gives you (like `https://twiggy-genie.vercel.app`).
+* On Render, set `twiggy-api` > `WEB_ORIGIN` to that Vercel address and save (the API restarts).
+* If you change `API_ORIGIN` later, redeploy the Vercel project, because it is read at build time.
+
+**4. Cloudflare: the keep-alive.**
+* Sign up at cloudflare.com (free). **Workers & Pages > Create > Create Worker**, name it `twiggy-keepalive`, **Deploy**, then **Edit code**.
+* Paste the contents of `ops/cloudflare-keepalive/worker.js` and **Deploy**.
+* **Settings > Variables**: add `API_URL` = `https://twiggy-api-7oay.onrender.com`.
+* **Settings > Triggers > Cron Triggers > Add**: `*/5 * * * *`.
+* Open the Worker's own address in a browser. It should show `{"ok":true,...}`.
+
+**5. UptimeRobot (second pinger and email alerts).** HTTP(s) monitor, every 5 minutes, `https://twiggy-api-7oay.onrender.com/health`. Do not monitor `/ready`.
+
+**6. Check it.** Run the smoke test below against the API, then open the Vercel address, sign up, order and track an order.
+
+### What this does not protect against
+* Render may restart a free service at any time. It comes back on its own in about a minute.
+* The Vercel proxy cuts a request that stays open longer than 120 seconds. The live order tracking reconnects automatically after that and resumes where it left off; this is to be tested on the live setup before you rely on it.
+* If Render, Neon, Vercel or Cloudflare change their free plans, re-check the table above.
+
+## Option A (all on Render): Render + Neon (about 30 minutes)
 
 You need GitHub, Neon (database) and Render (hosting). The repo's `render.yaml` defines both services.
 

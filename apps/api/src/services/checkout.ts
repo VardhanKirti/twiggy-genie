@@ -1,3 +1,4 @@
+import { markOrdersActive } from "../lib/activity.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { estimateEta, evaluateCart, normalizeAllergens, type RequestConstraints, type AckKind } from "@twiggy/core";
 import type { Db } from "../db/client.js";
@@ -168,6 +169,7 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
     await tx.update(carts).set({ restaurantId: null, groupId: null, requestSafety: {}, maxTotalPaise: null, version: cart.version + 1, updatedAt: now }).where(eq(carts.id, cart.id));
     return id;
   });
+  markOrdersActive(); // the order exists and has a future transition: wake the simulator worker
   const { getOrder } = await import("./orders.js");
   return getOrder(ctx, userId, orderId);
 }

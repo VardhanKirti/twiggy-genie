@@ -35,6 +35,8 @@ const Env = z.object({
   /** Extra browser origins allowed to make state-changing calls (comma separated), e.g. a custom domain. */
   ALLOWED_ORIGINS: z.string().default(""),
   SIM_SPEED: z.coerce.number().positive().default(1),
+  /** Delete visitor accounts and their data older than this many days (0 = keep everything). A public demo sets 7. */
+  RETENTION_DAYS: z.coerce.number().int().min(0).default(0),
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   NODE_ENV: z.string().default("development"),
 });

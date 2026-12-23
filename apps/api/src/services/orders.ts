@@ -4,6 +4,7 @@ import { orderEvents, orderItems, orders, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { CANCELLABLE, FORWARD, STAGE_SECONDS, canTransition, isTerminal, type OrderStatus } from "../lib/lifecycle.js";
+import { activityVersion, markOrdersIdle, ordersMayBePending } from "../lib/activity.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type OrderRow = typeof orders.$inferSelect;
@@ -50,6 +51,21 @@ export async function advanceDueOrders(ctx: Ctx, limit = 50): Promise<number> {
     for (const o of due) { const before = o.status; const after = await settle(tx, o, ctx); if (after.status !== before) n++; }
     return n;
   });
+}
+
+/**
+ * One simulator pass for the background worker. Returns null (and runs NO database query) while nothing is in flight.
+ * It goes idle only when a query proves that no order has a pending transition.
+ */
+export async function simulatorTick(ctx: Ctx): Promise<number | null> {
+  if (!ordersMayBePending()) return null;
+  const seen = activityVersion();
+  const n = await advanceDueOrders(ctx);
+  if (n === 0) {
+    const [inFlight] = await ctx.db.select({ id: orders.id }).from(orders).where(isNotNull(orders.nextTransitionAt)).limit(1);
+    if (!inFlight) markOrdersIdle(seen);
+  }
+  return n;
 }
 
 export async function getOrder(ctx: Ctx, userId: string, orderId: string) {

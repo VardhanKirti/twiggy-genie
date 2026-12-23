@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { choiceIndex, pickOptions, wantsOptions } from "../src/agent/choices.js";
+import { saysEggetarian, toMenuWords } from "../src/agent/dish-words.js";
 import { inUserLanguage } from "../src/agent/language.js";
 
 const dish = (dish_id: string, name: string, price_inr: number, rating: number) => ({ dish_id, name, price_inr, rating, eta_minutes: 30 });
@@ -27,5 +28,17 @@ describe("options for a named dish", () => {
     expect(inUserLanguage("मुझे फिश चाहिए", "en", "hing", "hi")).toBe("hi");
     expect(inUserLanguage("mujhe fish chahiye", "en", "hing", "hi")).toBe("hing");
     expect(inUserLanguage("I want fish", "en", "hing", "hi")).toBe("en");
+  });
+});
+
+describe("dish names as people say them", () => {
+  it("become the menu's spelling", () => {
+    for (const t of ["अंडा बिरयानी", "anda biryani", "Egg Biryani"]) expect(toMenuWords(t)).toBe("egg biryani");
+    expect(toMenuWords("मसाला डोसा")).toBe("masala dosa");
+    expect(toMenuWords("something cheesy")).toBe("something cheesy");
+  });
+  it("do not turn a non-vegetarian into an eggetarian", () => {
+    expect(saysEggetarian("mujhe anda biryani khana hai")).toBe(false);
+    expect(saysEggetarian("I'm eggetarian today")).toBe(true);
   });
 });

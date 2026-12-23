@@ -441,9 +441,9 @@ describe("Genie: several good matches are listed, not chosen for the user", () =
     expect(t.ev("tool").filter((x) => x.name === "add_to_cart")).toHaveLength(0);
 
     fresh(); llm.forbid = true; // a pick from the list needs no model at all
-    const pick = await turn(u.userId, { conversationId: t.conv, message: "दूसरा वाला" });
+    const pick = await turn(u.userId, { conversationId: t.conv, message: "2" });
     expect((pick.ev("preview")[0]!.preview as { items: { dish_id: string }[] }).items.map((i) => i.dish_id)).toEqual([ids[1]]);
-    expect(pick.text).not.toContain("Order place karne"); // one language per reply
+    expect(pick.text).toMatch(/जोड़ दिया/); // one language per reply
     expect(await orderCount(u.userId)).toBe(0);
 
     // "yes" to a lapsed summary prepares a new one and orders nothing

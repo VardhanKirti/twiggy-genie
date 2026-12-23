@@ -16,6 +16,7 @@ import { costUsd, toolResultMessage, type LlmClient, type Role, type ToolDef } f
 import { McpSession, type McpResult } from "./mcp-client.js";
 import { CART_SYSTEM, DISCOVERY_SYSTEM, PROMPT_VERSION, ROUTER_SYSTEM, SUPPORT_SYSTEM } from "./prompts.js";
 import { choiceIndex, pickOptions, wantsOptions, type Option } from "./choices.js";
+import { saysEggetarian, toMenuWords } from "./dish-words.js";
 import { inUserLanguage, isHinglish, replyHint } from "./language.js";
 import { parseUsual, type UsualDish } from "./usual.js";
 import { mergeConstraints, newState, StateSchema, trimSeen, type Constraints, type GenieState } from "./state.js";
@@ -258,7 +259,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         if (dishId && state.seenDishes[dishId]) {
           route = "order"; sink({ type: "route", route, constraints: state.constraints });
           pickedIds = [dishId]; trace.push({ type: "choice_picked", dish_id: dishId });
-          await addPicked(dishId, listed.quantity); // no model: the dish is already decided, so none gets a say
+          await addPicked(dishId, listed.quantity, /\p{L}/u.test(userText) ? userText : listed.said); // a bare "2" has no language of its own // no model: the dish is already decided, so none gets a say
           return await finish();
         }
       }
@@ -284,6 +285,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         routerDegraded = true; // surfaced so evals/UX can tell a regex-routed turn from a model-routed one
       }
       route = r.route;
+      if (r.constraints.query) r.constraints.query = toMenuWords(r.constraints.query);
+      if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
       if (r.reset_constraints) state.constraints = { diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens };
       state.constraints = mergeConstraints(state.constraints, routerToConstraints(r));
       seedNumbers();
@@ -324,7 +327,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         // Present the server's own top-ranked matches (data-built, grounded) and let the user choose; never pick silently.
         const ls = lastSearch as { results?: { name: string; dishes?: { dish_id: string; name: string; price_inr: number; eta_minutes: number | null }[] }[]; query_note?: string } | null;
         const top = !sl ? (ls?.results ?? []).flatMap((rr) => (rr.dishes ?? []).slice(0, 1).map((d) => ({ ...d, restaurant: rr.name }))).slice(0, 3) : [];
-        const requestedItem = cleanRequestedItem(sl?.requested_item);
+        const spoken = cleanRequestedItem(sl?.requested_item);
+        const requestedItem = spoken && toMenuWords(spoken);
         const named = (lastSearch as { named_dishes?: string[] } | null)?.named_dishes ?? [];
         const chosen = state.seenDishes[picks[0]?.dish_id ?? ""]?.name.toLowerCase() ?? "";
         const mismatch = named.length > 0 && !named.some(name => chosen.includes(name.toLowerCase()));
@@ -338,10 +342,15 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
           // The user asked for a specific item and discovery found only a DIFFERENT dish. Never add it silently:
           // offer it (data-built text, verified name/price) and wait for an explicit yes. Any older preview is dropped so "yes" cannot approve it.
           const first = picks[0]!; const d = state.seenDishes[first.dish_id]!;
-          state.offer = { dishId: first.dish_id, quantity: r.quantity ?? first.quantity, requested: requestedItem ? requestedItem.replace(/[^\p{L}\p{N} '&()-]/gu, "").slice(0, 60) : named[0] ?? null };
+          state.offer = { dishId: first.dish_id, quantity: r.quantity ?? first.quantity, requested: requestedItem ? requestedItem.replace(/[^\p{L}\p{M}\p{N} '&()-]/gu, "").slice(0, 60) : named[0] ?? null };
           state.pending = null; pickedIds = [first.dish_id];
           trace.push({ type: "substitution_offered", requested: state.offer.requested, offered: first.dish_id });
-          finalText = `I couldn't find ${state.offer.requested ? `"${state.offer.requested}"` : "exactly what you asked for"} that fits your profile and constraints. The closest safe option is ${d.name} from ${state.seenRestaurants[d.restaurantId] ?? "the same restaurant"} (${inr(d.priceInr)}). I haven't added anything. Want me to add it? Reply "yes" or "no".`;
+          const what = state.offer.requested ? `"${state.offer.requested}"` : null;
+          const option = `${d.name} — ${state.seenRestaurants[d.restaurantId] ?? ""} (${inr(d.priceInr)})`;
+          finalText = inUserLanguage(userText,
+            `I couldn't find ${what ?? "exactly what you asked for"} that fits your profile and constraints. The closest safe option is ${d.name} from ${state.seenRestaurants[d.restaurantId] ?? "the same restaurant"} (${inr(d.priceInr)}). I haven't added anything. Want me to add it? Reply "yes" or "no".`,
+            `${what ?? "Jo aapne manga"} aapki profile ke hisaab se nahi mila. Sabse kareeb safe option hai ${option}. Abhi kuch add nahi kiya. Add karun? "haan" ya "nahi" bolo.`,
+            `${what ?? "आपने जो माँगा"} आपकी प्रोफ़ाइल के हिसाब से नहीं मिला। सबसे करीब सुरक्षित विकल्प है ${option}। अभी कुछ नहीं जोड़ा है। क्या जोड़ दूँ? "हाँ" या "नहीं" बोलें।`);
         } else {
           const first = picks[0]!;
           const out = await run("cart", CART_SYSTEM, cartBrief(userText, first.dish_id, r.quantity ?? first.quantity, false), history, ["add_to_cart", "preview_order", "view_cart"]);
@@ -474,7 +483,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       const options = pickOptions((found.data as { results: Parameters<typeof pickOptions>[0] }).results, query, (state.constraints.maxTotalInr ?? Infinity) / quantity);
       if (options.length < 2) return false;
       pickedIds = options.map((o) => o.dish_id);
-      state.choices = { dishIds: pickedIds, quantity };
+      state.choices = { dishIds: pickedIds, quantity, said: userText.slice(0, 200) };
       trace.push({ type: "options_offered", query, dish_ids: pickedIds });
       sink({ type: "choices", dish_ids: pickedIds });
       const list = options.map((o: Option, i) => `${i + 1}. ${o.name} — ${o.restaurant}, ${inr(o.price_inr)}, ${o.rating}★${o.eta_minutes != null ? `, ${o.eta_minutes} min` : ""}`).join("\n");
@@ -483,16 +492,16 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     }
 
     /** Add the dish the user picked from the list and prepare its summary; every safety rule still runs inside the tools. */
-    async function addPicked(dishId: string, quantity: number) {
+    async function addPicked(dishId: string, quantity: number, said: string) {
       const d = state.seenDishes[dishId]!;
       const added = await exec("add_to_cart", { dish_id: dishId, quantity });
-      if (!added.ok) { say(`${inUserLanguage(userText, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
+      if (!added.ok) { say(`${inUserLanguage(said, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
       const pv = await exec("preview_order", {});
       const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data;
-      if (!pv.ok) { say(`${inUserLanguage(userText, "Added to your cart, but I couldn't prepare the summary. Nothing was ordered.", "Cart mein add ho gaya, lekin summary nahi ban payi. Kuch order nahi hua.", "कार्ट में जुड़ गया, लेकिन सारांश नहीं बन पाया। कुछ ऑर्डर नहीं हुआ।")} ${pv.error.message}`); return; }
+      if (!pv.ok) { say(`${inUserLanguage(said, "Added to your cart, but I couldn't prepare the summary. Nothing was ordered.", "Cart mein add ho gaya, lekin summary nahi ban payi. Kuch order nahi hua.", "कार्ट में जुड़ गया, लेकिन सारांश नहीं बन पाया। कुछ ऑर्डर नहीं हुआ।")} ${pv.error.message}`); return; }
       capturePreview(pv.data);
       const what = `${quantity} × ${d.name}, ${inr(Number(pv.data.total_inr))}`;
-      say(inUserLanguage(userText, `Added ${what}. The summary is below; reply "yes" to place it, or tell me what to change.`, `${what} add kar diya. Summary neeche hai; order karne ke liye "haan" bolo, ya batao kya badalna hai.`, `${what} जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`));
+      say(inUserLanguage(said, `Added ${what}. The summary is below; reply "yes" to place it, or tell me what to change.`, `${what} add kar diya. Summary neeche hai; order karne ke liye "haan" bolo, ya batao kya badalna hai.`, `${what} जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`));
     }
 
     /** "My usual" answered from real order history. Returns false when the request says more than that, so the specialists handle it. */

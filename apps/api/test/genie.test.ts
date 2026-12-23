@@ -494,10 +494,26 @@ describe("Genie: a pick from another restaurant asks before replacing the cart",
 
     fresh(); llm.router = () => route("order", { constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: "egg biryani" } });
     await turn(u.userId, { conversationId: listed.conv, message: "अंडा बिरयानी" });
-    await say("3");
-    const done = await say("हाँ");
-    expect(await cartIds()).toEqual([ids[2]]);
+    await say("चौथ");
+    const done = await say("नया रेस्टोरेंट वाला ऐड कर दो अंडा बिरयानी और आर्डर कर दो");
+    expect(await cartIds()).toEqual([ids[3]]);
     expect(done.ev("preview")).toHaveLength(1);
     expect(await orderCount(u.userId)).toBe(0);
+  });
+  it("when a model tries the add, the reply is still the server's question, with no internal ids", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    const held = await findDish(ctxRef, (d, r) => r.isOpen && d.vegType === "veg" && r.id !== "R001", "Bengaluru");
+    let wanted = "";
+    await mutateCart(ctxRef, u.userId, { kind: "add", dishId: held.id, qty: 1 });
+    llm.router = () => route("modify_cart");
+    llm.steps = [
+      () => ({ toolCalls: [call("search_restaurants", { restaurant_id: "R001", dishes_per_restaurant: 10, limit: 1 })] }),
+      (req) => { wanted = [...JSON.stringify(req.messages).replace(/\\/g, "").matchAll(/"dish_id":"(D\d{4})"/g)].map((m) => m[1]!).find((id) => id !== held.id)!; return { toolCalls: [call("add_to_cart", { dish_id: wanted })] }; },
+      () => ({ text: `Dish ${wanted} cannot be added.` }),
+    ];
+    const r = await turn(u.userId, { message: "add that one too" });
+    expect(r.text).toMatch(/Should I empty it/);
+    expect(r.text).not.toContain(wanted);
   });
 });

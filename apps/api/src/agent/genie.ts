@@ -15,7 +15,7 @@ import { isProviderLimit, LlmUnavailableError } from "./llm.js";
 import { costUsd, toolResultMessage, type LlmClient, type Role, type ToolDef } from "./llm.js";
 import { McpSession, type McpResult } from "./mcp-client.js";
 import { CART_SYSTEM, DISCOVERY_SYSTEM, PROMPT_VERSION, ROUTER_SYSTEM, SUPPORT_SYSTEM } from "./prompts.js";
-import { choiceIndex, pickOptions, wantsOptions, type Option } from "./choices.js";
+import { choiceIndex, pickOptions, wantsOptions, wantsSwap, type Option } from "./choices.js";
 import { saysEggetarian, toMenuWords } from "./dish-words.js";
 import { inUserLanguage, isHinglish, replyHint } from "./language.js";
 import { parseUsual, type UsualDish } from "./usual.js";
@@ -150,6 +150,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     let pickedIds: string[] = [];
     let checkoutPick: { id: string; quantity: number } | null = null;
     let pickAdded = false;
+    let blocked: { dishId: string; quantity: number } | null = null; // an add refused only because the cart is from elsewhere
 
     /** Verified text is streamed in small chunks (tool events stream live; prose only after guards pass). */
     const emitText = (t: string) => { for (let i = 0; i < t.length; i += 28) sink({ type: "text", delta: t.slice(i, i + 28) }); };
@@ -170,9 +171,15 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         if (name === "add_to_cart") pickAdded = true;
         executedOk.add(name); harvestFacts(r.data, facts); learn(name, r.data);
         if (!internal) sink({ type: "tool", name, status: "ok", ms, summary: summarize(name, r.data) });
-      } else if (!internal) sink({ type: "tool", name, status: "error", ms, code: r.error.code, summary: r.error.message });
-      else trace.push({ type: "tool", name, status: "error", code: r.error.code, internal: true });
+      } else if (name === "add_to_cart" && otherRestaurant(String(args.dish_id))) blocked = { dishId: String(args.dish_id), quantity: Number(args.quantity ?? args.qty ?? 1) };
+      if (!r.ok && !internal) sink({ type: "tool", name, status: "error", ms, code: r.error.code, summary: r.error.message });
+      else if (!r.ok) trace.push({ type: "tool", name, status: "error", code: r.error.code, internal: true });
       return r;
+    };
+    const otherRestaurant = (dishId: string) => {
+      const cart = cartCtx.cart as { items?: unknown[]; restaurant?: { restaurant_id: string } | null };
+      const d = state.seenDishes[dishId];
+      return !!d && !!cart.items?.length && !!cart.restaurant && cart.restaurant.restaurant_id !== d.restaurantId && !executedOk.has("clear_cart");
     };
     const cartBrief = (said: string, dishId: string, quantity: number, consented: boolean) => {
       checkoutPick = { id: dishId, quantity };
@@ -255,7 +262,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // ============ deterministic gate: yes / no to replacing another restaurant's cart ============
       const swap = state.swap; state.swap = null; // consumed or dropped on any next message
-      if (swap && state.seenDishes[swap.dishId] && (isPureApproval(userText) || isPureDecline(userText))) {
+      if (swap && state.seenDishes[swap.dishId] && (isPureApproval(userText) || isPureDecline(userText) || wantsSwap(userText, state.seenDishes[swap.dishId]!.name))) {
         route = "order"; sink({ type: "route", route, constraints: state.constraints });
         if (isPureDecline(userText)) say(inUserLanguage(swap.said, "No problem, your cart is unchanged.", "Theek hai, aapka cart waisa hi hai.", "ठीक है, आपका कार्ट वैसा ही है।"));
         else {
@@ -506,20 +513,21 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       return true;
     }
 
+    /** The one question for a cart from another restaurant, always server-written: no model wording, no internal ids. */
+    function askReplace(dishId: string, quantity: number, said: string): string {
+      const d = state.seenDishes[dishId]!;
+      state.swap = { dishId, quantity, said };
+      const from = (cartCtx.cart as { restaurant: { name: string } }).restaurant.name, to = state.seenRestaurants[d.restaurantId] ?? "";
+      return inUserLanguage(said,
+        `Your cart has items from ${from}, and one order can only come from one restaurant. Should I empty it and add ${d.name} from ${to}? Reply "yes" or "no". Nothing has changed yet.`,
+        `Aapke cart mein ${from} ka saaman hai, aur ek order ek hi restaurant se ho sakta hai. Cart khali karke ${to} ka ${d.name} add kar doon? "haan" ya "nahi" bolo. Abhi kuch nahi badla.`,
+        `आपके कार्ट में ${from} का सामान है, और एक ऑर्डर एक ही रेस्टोरेंट से हो सकता है। कार्ट खाली करके ${to} से ${d.name} जोड़ दूँ? "हाँ" या "नहीं" बोलें। अभी कुछ नहीं बदला है।`);
+    }
+
     /** Add the dish the user picked from the list and prepare its summary; every safety rule still runs inside the tools. */
     async function addPicked(dishId: string, quantity: number, said: string) {
       const d = state.seenDishes[dishId]!;
-      const cart = cartCtx.cart as { items: unknown[]; restaurant: { restaurant_id: string; name: string } | null };
-      if (cart.items.length && cart.restaurant && cart.restaurant.restaurant_id !== d.restaurantId && !executedOk.has("clear_cart")) {
-        state.swap = { dishId, quantity, said };
-        const from = cart.restaurant.name, to = state.seenRestaurants[d.restaurantId] ?? "";
-        lastCart = cartCtx.cart;
-        say(inUserLanguage(said,
-          `Your cart has items from ${from}, and one order can only come from one restaurant. Should I empty it and add ${d.name} from ${to}? Reply "yes" or "no". Nothing has changed yet.`,
-          `Aapke cart mein ${from} ka saaman hai, aur ek order ek hi restaurant se ho sakta hai. Cart khali karke ${to} ka ${d.name} add kar doon? "haan" ya "nahi" bolo. Abhi kuch nahi badla.`,
-          `आपके कार्ट में ${from} का सामान है, और एक ऑर्डर एक ही रेस्टोरेंट से हो सकता है। कार्ट खाली करके ${to} से ${d.name} जोड़ दूँ? "हाँ" या "नहीं" बोलें। अभी कुछ नहीं बदला है।`));
-        return;
-      }
+      if (otherRestaurant(dishId)) { lastCart = cartCtx.cart; say(askReplace(dishId, quantity, said)); return; }
       const added = await exec("add_to_cart", { dish_id: dishId, quantity });
       if (!added.ok) { say(`${inUserLanguage(said, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
       const pv = await exec("preview_order", {});
@@ -561,6 +569,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
     /** Final guards: grounding + claims. A violation swaps the prose for a data-built fallback BEFORE anything is shown. */
     async function finishText() {
+      if (blocked && !executedOk.has("add_to_cart")) { finalText = askReplace(blocked.dishId, blocked.quantity, userText); emitText(finalText); return; }
       const text = finalText.trim();
       const authTotals = [lastCart, lastPreview, lastOrder].flatMap((o) => { const x = o as { total_inr?: number; items?: { line_total_inr?: number; unit_price_inr?: number }[] } | null; return x ? [x.total_inr, ...(x.items ?? []).flatMap((i) => [i.line_total_inr, i.unit_price_inr])] : []; }).filter((n): n is number => typeof n === "number");
       const gi = [...groundCheck(text, facts), ...pairCheck(text, state.seenDishes, authTotals)];

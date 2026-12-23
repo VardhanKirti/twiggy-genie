@@ -16,3 +16,7 @@ export const toMenuWords = (text: string): string =>
 
 /** "anda biryani" names a dish; it does not say the user only eats eggs and vegetables. */
 export const saysEggetarian = (text: string): boolean => /eggetari|egg-?itari|एगिटेरियन|\b(eat|eats) eggs?\b|अंडा खात|anda khat/i.test(text);
+
+/** The menu food words a sentence mentions, in any of the spellings above. */
+const MENU_WORDS = new Set(Object.values(WORDS));
+export const foodWords = (text: string): string[] => toMenuWords(text).split(/[^a-z]+/).filter((w) => MENU_WORDS.has(w));

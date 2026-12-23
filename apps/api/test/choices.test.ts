@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceIndex, pickOptions, wantsOptions } from "../src/agent/choices.js";
+import { choiceIndex, pickOptions, wantsOptions, wantsSwap } from "../src/agent/choices.js";
 import { saysEggetarian, toMenuWords } from "../src/agent/dish-words.js";
 import { inUserLanguage } from "../src/agent/language.js";
 
@@ -40,5 +40,17 @@ describe("dish names as people say them", () => {
   it("do not turn a non-vegetarian into an eggetarian", () => {
     expect(saysEggetarian("mujhe anda biryani khana hai")).toBe(false);
     expect(saysEggetarian("I'm eggetarian today")).toBe(true);
+  });
+});
+
+describe("spoken picks and cart replacement", () => {
+  it("understands clipped or counted positions", () => {
+    for (const [t, i] of [["चौथ", 3], ["चार", 3], ["four", 3], ["number तीन", 2], ["चौथा वाला ऐड कर दो", 3]] as const) expect(choiceIndex(t, 5), t).toBe(i);
+    for (const t of ["दो बिरयानी", "कर दो", "चार लोग के लिए"]) expect(choiceIndex(t, 5), t).toBeNull();
+  });
+  it("replaces only when asked to, for that dish", () => {
+    const dish = "Hyderabadi Chicken Biryani";
+    for (const t of ["नया रेस्टोरेंट वाला ऐड कर दो चिकन बिरयानी और आर्डर कर दो", "clear the cart and add it", "naya wala add karo"]) expect(wantsSwap(t, dish), t).toBe(true);
+    for (const t of ["नया वाला मत करो", "add a new paneer dish", "don't clear my cart", "कुछ और दिखाओ"]) expect(wantsSwap(t, dish), t).toBe(false);
   });
 });

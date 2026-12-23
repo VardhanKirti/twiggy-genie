@@ -1,3 +1,5 @@
+import { foodWords } from "./dish-words.js";
+
 /**
  * "I want fish" has many good answers, so Genie shows them and waits instead of choosing for the user.
  * Deterministic: which dishes are offered, and what "the second one" means, are decided here and not by a model.
@@ -32,16 +34,36 @@ export function pickOptions(results: Found, query: string, maxPriceInr: number):
   return out.sort((a, b) => a.r - b.r).map((x) => x.o);
 }
 
+// Speech recognition often clips or inflects the word ("चौथ", "चौथी"), so those count too.
 const ORDINALS = [
-  ["1", "1st", "first", "pehla", "pahla", "पहला", "पहले"], ["2", "2nd", "second", "doosra", "dusra", "दूसरा", "दूसरे"],
-  ["3", "3rd", "third", "teesra", "तीसरा", "तीसरे"], ["4", "4th", "fourth", "chautha", "चौथा", "चौथे"], ["5", "5th", "fifth", "paanchva", "पांचवां", "पाँचवाँ"],
-];
-const FILLER = new Set(["the", "one", "option", "number", "no", "add", "order", "please", "pls", "i", "want", "ill", "take", "wala", "wali", "vala", "karo", "kar", "do", "वाला", "वाली", "कर", "दो", "नंबर"]);
+  "1 1st first pehla pahla pehle pehli १ पहला पहले पहली पहल", "2 2nd second doosra dusra doosre dusri २ दूसरा दूसरे दूसरी दूसर",
+  "3 3rd third teesra tisra teesri ३ तीसरा तीसरे तीसरी तीसर", "4 4th fourth chautha chauthi ४ चौथा चौथे चौथी चौथ",
+  "5 5th fifth paanchva panchva paanchvi ५ पांचवां पांचवा पांचवीं पांचवी पाँचवाँ पाँचवा पाँचवीं",
+].map((w) => w.split(" "));
+/** "चार" or "four" alone is a pick; inside a sentence it is a quantity, and "दो" is also "give". */
+const COUNTS = ["one एक ek", "two दो do", "three तीन teen", "four चार char chaar", "five पांच पाँच paanch panch"].map((w) => w.split(" "));
+const FILLER = new Set(("the one option number no add order please pls i want ill take wala wali vala karo kar do mujhe mera " +
+  "वाला वाली वाले कर करो दो दीजिए नंबर ऐड एड आर्डर ऑर्डर मुझे चाहिए").split(" "));
 
-/** "2", "the second one", "doosra wala" → 1. Anything that says more than a position returns null and is read normally. */
+/** "2", "चार", "the second one", "doosra wala" → its position. Anything that says more than a position returns null and is read normally. */
 export function choiceIndex(text: string, count: number): number | null {
   const words = text.toLowerCase().replace(/[’']/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
-  const hits = words.map((w) => ORDINALS.findIndex((o) => o.includes(w))).filter((i) => i >= 0);
-  const rest = words.filter((w) => !FILLER.has(w) && !ORDINALS.some((o) => o.includes(w)));
-  return hits.length === 1 && !rest.length && hits[0]! < count ? hits[0]! : null;
+  const position = (lists: string[][], w: string) => lists.findIndex((l) => l.includes(w));
+  const alone = words.filter((w) => w !== "number" && w !== "नंबर");
+  const spoken = alone.length === 1 ? position(COUNTS, alone[0]!) : -1;
+  const hits = words.map((w) => position(ORDINALS, w)).filter((i) => i >= 0);
+  const rest = words.filter((w) => !FILLER.has(w) && position(ORDINALS, w) < 0);
+  const at = spoken >= 0 ? spoken : hits.length === 1 && !rest.length ? hits[0]! : -1;
+  return at >= 0 && at < count ? at : null;
+}
+
+/**
+ * While "empty the cart for this dish?" is open: does a longer reply ask for exactly that ("add the new restaurant's one")?
+ * Never when it says no, or names food the offered dish does not contain.
+ */
+export function wantsSwap(text: string, dishName: string): boolean {
+  if (/\b(no|not|dont|don't|nahi|nahin|mat|keep)\b|नहीं|नही|मत|रहने/i.test(text)) return false;
+  if (!/\b(new|naya|nayi|replace|clear|empty|hata\w*|khali)\b|नया|नए|नई|खाली|हटा|साफ|बदल/i.test(text)) return false;
+  const dish = dishName.toLowerCase();
+  return foodWords(text).every((w) => dish.includes(w));
 }

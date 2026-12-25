@@ -26,7 +26,18 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 ## Release evidence
 
-The first baseline passed 71.7% of the 40 supplied intents strictly. On 2026-12-24 all 40 passed (53 of 53 runs), with 0 critical safety violations; free-provider limits split that run, and the supplied cases were not re-run after the last agent changes. Recorded cost is unavailable. The 95% objective was met on that run, but has not been confirmed on the final code. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.
+All 40 supplied intents, one run, clean commit `ed00bdb`, 25 December 2026 ([report](apps/api/evals/results/latest.md)):
+
+| Measure | Result |
+|---|---|
+| Task success (strict) | 40 of 40 |
+| Diet, allergen, budget violations; orders without approval | 0 |
+| Average tool calls per turn | 2.1 |
+| Turn latency, median / p95 | 4.6 s / 20.7 s |
+| Tokens in / out | 391,148 / 17,258 |
+| Model cost | $0.078 at list price, about $0.002 per intent (free tiers, so nothing was billed) |
+
+Unseen paraphrased and multi-turn cases, same day: **12 of 15**, 0 violations ([report](apps/api/evals/results/holdout-current/latest.md)). "vegetarian biryani" offered rasmalai from a restaurant called Biryani Express, and "vegetable biryani" missed "Veg Dum Biryani"; both are fixed in the search and covered by tests, but the models were not re-run afterwards, so the 40 above predates that fix. The third was a fiery, nut-free request under ₹250 that Genie declined as too slow for 25 minutes; the checker does not look at delivery time. The adversarial set stopped at the free-tier limit and is not reported. The first baseline, four days earlier, passed 71.7%. History: [EVALUATIONS.md](EVALUATIONS.md).
 
 ### Judge-style tasks over MCP (no model needed)
 

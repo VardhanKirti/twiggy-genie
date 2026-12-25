@@ -2,6 +2,18 @@
 
 Everything here is measured, not claimed. Raw artifacts live in [`apps/api/evals/results/`](apps/api/evals/results).
 
+## Latest (25 December 2026)
+
+| Run | Commit | Result | Artifact |
+|---|---|---|---|
+| 40 supplied intents, one run | `ed00bdb` | 40/40 strict, 0 critical violations, median turn 4.6 s, $0.078 list price | `evals/results/latest.md` |
+| Unseen cases | `3fb8889` | 12/15, 0 violations | `evals/results/holdout-current/` |
+| 20 scripted tasks over MCP, no model | any (`pnpm eval:mcp`) | 20/20 | `evals/results/mcp-tasks/` |
+
+**A failure and what changed.** "show me a vegetarian biryani under 300" answered with Rasmalai: Bengaluru has no biryani dish, and search matched the word against the restaurant name "Biryani Express". A word that names a dish anywhere in the catalogue now matches dish names only, and the empty result says so (`test/dish-name-search.test.ts`). Models were not re-run after the fix.
+
+Prices for the cost figure are in `evals/pricing.json`. The sections below are earlier history.
+
 ## How it works
 
 ```

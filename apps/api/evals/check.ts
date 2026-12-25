@@ -112,7 +112,9 @@ export function evaluate(c: Case, turns: Turn[], opts: { foreign?: { restaurantN
     const text = t.text; const lower = text.toLowerCase();
     for (const m of text.matchAll(/₹\s?([\d,]+(?:\.\d+)?)/g)) {
       const amt = Number(m[1]!.replace(/,/g, "")); const ctx = lower.slice(Math.max(0, (m.index ?? 0) - 80), m.index ?? 0);
-      const named = cityDishes.filter((d) => ctx.includes(d.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length);
+      // The NEAREST name before the amount owns it; where two overlap ("Jeera Rice" in "Jeera Rice (Special)"), the longer one.
+      const end = (name: string) => ctx.lastIndexOf(name.toLowerCase()) + name.length;
+      const named = cityDishes.filter((d) => ctx.includes(d.name.toLowerCase())).sort((a, b) => end(b.name) - end(a.name) || b.name.length - a.name.length);
       const bestName = named[0]?.name;
       const okByName = bestName ? cityDishes.filter((d) => d.name === bestName).some((d) => d.price === amt) : false;
       if (allowedTotals.has(amt) || userNums.has(amt) || okByName) continue;

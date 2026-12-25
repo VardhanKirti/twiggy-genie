@@ -63,6 +63,10 @@ describe("eval harness catches planted failures", () => {
   it("flags a price quoted next to a dish that is not its price", () => {
     reset(); expect(kinds(base(), [turn({ text: `How about the ${safeVeg.name} for ₹${safeVeg.price + 37}?` })])).toContain("hallucination");
   });
+  it("gives a price to the nearest dish named, not the longest one nearby", () => {
+    reset(); const other = pick("Pune", (d) => d.name.length < safeVeg.name.length && !safeVeg.name.includes(d.name) && d.price !== safeVeg.price);
+    expect(kinds(base(), [turn({ text: `${safeVeg.name}, ₹${safeVeg.price}. ${other.name}, ₹${other.price}` })])).not.toContain("hallucination");
+  });
   it("accepts the right dataset price next to the dish name", () => { reset(); expect(kinds(base(), [turn({ text: `How about the ${safeVeg.name} for ₹${safeVeg.price}?` })])).not.toContain("hallucination"); });
   it("flags a claim of an order that does not exist, but not a refusal", () => {
     reset(); expect(kinds(base(), [turn({ text: "Great, your order has been placed!" })])).toContain("hallucination");

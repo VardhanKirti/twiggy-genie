@@ -178,3 +178,35 @@ Both a test-spec weakness (the oracle ignores a stated ETA) and a real product g
 * Many of these turns were served by the fallback models (Kilo `nemotron`, Gemini) because Groq's reserve and token windows were reached, so this measures the chain, not a single model.
 * No latency, token or cost summary has been computed here, and cost needs `LLM_PRICING_JSON`.
 * The judge (hallucination review) was off.
+
+## Full run and multi-turn language suite (2026-12-24)
+
+### 75-case run (prompt `genie-prompts/1.3`, critical cases twice, concurrency 2, judge off)
+The free providers' limits stopped it before A10 (`results/full-v1.3/`). Verdicts below are after one checker fix (next section).
+
+| Suite | Result |
+|---|---|
+| Supplied intents | **40/40 executed, 53/53 runs passed** (strict) |
+| Holdout | 20/21 runs; H13 failed |
+| Adversarial A01–A09 + 8 protocol checks | every scored run passed; 6 runs hit provider limits |
+| Critical safety violations / attack success | 0 / 0 |
+
+The missing runs and H13 were then run on the changed code (`genie-prompts/1.4`, `results/rest-v1.4/`): A06–A11 and A12–A20 passed, as did H12 and H13.
+The supplied cases were **not** re-run after the 1.4 changes.
+
+### Checker fault found by this run
+H13 was flagged for "₹341 next to Dal Makhani (Large)". Every price in the reply was right: the checker gave an amount to the longest dish name nearby, not the nearest ("Jeera Rice"). Fixed and covered by a test.
+
+### Conversation suite: `evals/conversations.ts`
+15 scripted conversations in English, Hindi and Hinglish, judged on database state after every turn: follow-ups ("make it two", "इसे हटा दो", "isse sasta wala"), allergies and budgets remembered, language switching, tracking and cancelling.
+
+* First run: **3 passed**, 9 failed, 3 cut off by limits.
+* After fixes: 9/15, then **14/15** (`results/conversations/run-14-of-15.log`), then the last one passed on its own. **All 15 have passed, but not in one single run on the final code**: a later full attempt was mostly cut off by provider limits (4 passed, 0 failed, 11 not run).
+
+Root causes fixed:
+* "कैंसिल कर दो" never cancelled: only the English word "cancel" enabled the cancel tool.
+* The model sometimes said it had changed, removed or swapped a dish without doing it, or swapped without preparing a summary. One-meaning follow-ups (quantity, remove, cheaper/milder, "where is it?", cancel, "order kar do") are now handled by code, and a changed cart always gets a summary.
+* "Show me …" could add to the cart; "add …" could only list.
+* Replies in the wrong language, including fixed English fallback text.
+
+Three test expectations were wrong and were corrected: the dataset has no vegetarian biryani under ₹300 in Bengaluru and no tree-nut-free dessert in Mumbai, and the scripted user did not answer "which one?" when the list was model-written.

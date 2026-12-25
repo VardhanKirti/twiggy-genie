@@ -18,6 +18,7 @@ import { CART_SYSTEM, DISCOVERY_SYSTEM, PROMPT_VERSION, ROUTER_SYSTEM, SUPPORT_S
 import { choiceIndex, pickOptions, wantsOptions, wantsSwap, type Option } from "./choices.js";
 import { saysEggetarian, toMenuWords } from "./dish-words.js";
 import { inUserLanguage, isHinglish, replyHint } from "./language.js";
+import { asksToAdd, asksToCancel, asksWhereOrderIs, cancelsTheOrder, goAheadWithoutSaying, onlyBrowsing, parseEdit, parseSwap, pickSwap, wantsCheapest, type CartEdit, type MenuDish, type Swap } from "./edits.js";
 import { parseUsual, type UsualDish } from "./usual.js";
 import { mergeConstraints, newState, StateSchema, trimSeen, type Constraints, type GenieState } from "./state.js";
 
@@ -184,7 +185,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     const cartBrief = (said: string, dishId: string, quantity: number, consented: boolean) => {
       checkoutPick = { id: dishId, quantity };
       const d = state.seenDishes[dishId]!;
-      return `The user said: ${said}\n${consented ? "The user explicitly agreed to this suggested alternative.\n" : ""}Discovery chose (verified from tool results): ${JSON.stringify({ dish_id: dishId, quantity, name: d.name, price_inr: d.priceInr })}\nAdd exactly this dish with that quantity (do not add alternatives), then preview.${replyHint(userText)}\n\n${contextBlock(cartCtx.cart, cartCtx.profile)}`;
+      return `The user said: ${said}\n${consented ? "The user explicitly agreed to this suggested alternative.\n" : ""}Discovery chose (verified from tool results): ${JSON.stringify({ dish_id: dishId, quantity, name: d.name, price_inr: d.priceInr })}\nAdd exactly this dish with that quantity (do not add alternatives), then preview.\n\n${contextBlock(cartCtx.cart, cartCtx.profile)}`;
     };
     const cartCtx: { cart: Record<string, unknown>; profile: Record<string, unknown> } = { cart: {}, profile: {} };
     const learn = (name: string, d: Record<string, unknown>) => {
@@ -273,10 +274,40 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         return await finish();
       }
 
+      // ============ deterministic gate: "where is it?" / "cancel it" about this conversation's order ============
+      // Left to a model, "it" was sometimes read as the empty cart, and once answered with an invented order number.
+      const emptyCart = !cartNow.items.length;
+      if (state.lastOrderId && emptyCart && (asksWhereOrderIs(userText) || cancelsTheOrder(userText))) {
+        route = "support"; sink({ type: "route", route, constraints: state.constraints });
+        state.choices = null;
+        await aboutOrder(state.lastOrderId, cancelsTheOrder(userText));
+        return await finish();
+      }
+
+      // ============ deterministic gate: a one-meaning change to the only dish in the cart ============
+      const edit = parseEdit(userText);
+      const lines = (cartCtx.cart as { items: { dish_id: string; name: string; quantity: number }[] }).items;
+      if (edit && lines.length === 1) {
+        route = "modify_cart"; sink({ type: "route", route, constraints: state.constraints });
+        state.choices = null;
+        await editCart(edit, lines[0]!);
+        return await finish();
+      }
+
+      // ============ deterministic gate: a cheaper or milder version of the only dish in the cart ============
+      const swapBy = parseSwap(userText);
+      if (swapBy && lines.length === 1) {
+        route = "modify_cart"; sink({ type: "route", route, constraints: state.constraints });
+        state.choices = null;
+        await swapDish(swapBy, lines[0]!);
+        return await finish();
+      }
+
       // ============ deterministic gate: a pick from the options listed last turn ============
       const listed = state.choices; state.choices = null;
       if (listed) {
-        const at = choiceIndex(userText, listed.dishIds.length);
+        const prices = listed.dishIds.map((id) => state.seenDishes[id]?.priceInr ?? Infinity);
+        const at = wantsCheapest(userText) ? prices.indexOf(Math.min(...prices)) : choiceIndex(userText, listed.dishIds.length);
         const dishId = at === null ? undefined : listed.dishIds[at];
         if (dishId && state.seenDishes[dishId]) {
           route = "order"; sink({ type: "route", route, constraints: state.constraints });
@@ -284,6 +315,28 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
           await addPicked(dishId, listed.quantity, /\p{L}/u.test(userText) ? userText : listed.said); // a bare "2" has no language of its own // no model: the dish is already decided, so none gets a say
           return await finish();
         }
+      }
+
+      // "make it two" / "order kar do" right after a list: nothing is chosen yet, so ask which one and keep the list.
+      if (listed && emptyCart && (parseEdit(userText)?.kind === "set" || isPureApproval(userText) || goAheadWithoutSaying(userText))) {
+        const options = listed.dishIds.flatMap((id) => { const d = state.seenDishes[id]; return d ? [`${d.name} — ${state.seenRestaurants[d.restaurantId] ?? ""}, ${inr(d.priceInr)}`] : []; });
+        if (options.length) {
+          route = "order"; sink({ type: "route", route, constraints: state.constraints });
+          const quantity = parseEdit(userText);
+          state.choices = { ...listed, ...(quantity?.kind === "set" ? { quantity: quantity.n } : {}), shown: false };
+          sink({ type: "choices", dish_ids: listed.dishIds });
+          say(`${inUserLanguage(userText, "Which one?", "Kaunsa wala?", "कौन सा वाला?")}\n${options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n${inUserLanguage(userText, "Reply with its number. Nothing has been added yet.", "Number bolo. Abhi kuch add nahi hua hai.", "उसका नंबर बताइए। अभी कुछ नहीं जोड़ा है।")}`);
+          return await finish();
+        }
+      }
+
+      // "order kar do" with a filled cart and no open summary means this cart: show it for approval, do not go searching.
+      if (!emptyCart && goAheadWithoutSaying(userText) && !/add|जोड़/i.test(userText)) {
+        route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
+        const pv = await exec("preview_order", {}); lastCart = cartCtx.cart;
+        if (pv.ok) { capturePreview(pv.data); const total = inr(Number(pv.data.total_inr)); say(inUserLanguage(userText, `Here is your order summary (${total}). Nothing is ordered yet — reply "yes" to place it.`, `Yeh rahi aapki order summary (${total}). Abhi kuch order nahi hua; place karne ke liye "haan" bolo.`, `यह रहा आपके ऑर्डर का सारांश (${total})। अभी कुछ ऑर्डर नहीं हुआ; ऑर्डर करने के लिए "हाँ" बोलें।`)); }
+        else say(`${inUserLanguage(userText, "I couldn't prepare the summary. Nothing was ordered.", "Summary nahi ban payi. Kuch order nahi hua.", "सारांश नहीं बन पाया। कुछ ऑर्डर नहीं हुआ।")} ${pv.error.message}`);
+        return await finish();
       }
 
       // ============ deterministic ambiguity guard ============
@@ -306,6 +359,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         r = heuristicRoute(userText, cartNow.items.length);
         routerDegraded = true; // surfaced so evals/UX can tell a regex-routed turn from a model-routed one
       }
+      if (r.route === "order" && onlyBrowsing(userText)) r.route = "browse";
+      if ((r.route === "browse" || r.route === "modify_cart") && emptyCart && asksToAdd(userText)) r.route = "order";
+      // A price said while looking ("show me dishes under 400") is per dish, not a cap on everything added later.
+      if (r.route === "browse" && !/\b(total|whole|altogether|budget|kul)\b|कुल|पूरा/i.test(userText)) r.budget_is_total = false;
       route = r.route;
       if (r.constraints.query) r.constraints.query = toMenuWords(r.constraints.query);
       if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
@@ -327,24 +384,29 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // ============ specialists ============
       if (r.route === "support") {
-        const out = await run("support", SUPPORT_SYSTEM, userText, history, [...ROLE_TOOLS.support, ...(r.wants_cancel && /\bcancel\b/i.test(userText) && !/\b(?:do not|don.t|never|should i|can i|how to)\s+cancel\b/i.test(userText) ? ["cancel_order"] : [])]);
+        const out = await run("support", SUPPORT_SYSTEM, userText, history, [...ROLE_TOOLS.support, ...(asksToCancel(userText) ? ["cancel_order"] : [])]);
         finalText = out.text;
       } else if (r.route === "modify_cart") {
         const out = await run("cart", CART_SYSTEM, `${userText}\n\n${contextBlock(cartR.data, profR.data)}`, history, ROLE_TOOLS.cart);
         finalText = out.text;
-      } else if (r.route === "order" && !listed && await offerOptions(r.constraints.query, r.quantity ?? 1)) {
+      } else if (r.route === "order" && !(listed && !listed.shown) && await offerOptions(r.constraints.query, r.quantity ?? 1)) {
         return await finish();
       } else {
         // order | browse → discovery first (Gemini, read-only), then cart/checkout (Claude) for orders
         let shortlist: Shortlist | null = null;
         const disc = await run("discovery", DISCOVERY_SYSTEM,
-          `${userText}\n\n${contextBlock(cartR.data, profR.data)}\nStructured constraints extracted: ${JSON.stringify(compact(state.constraints))}${r.quantity ? `\nRequested quantity: ${r.quantity}` : ""}${replyHint(userText)}`,
+          `${userText}\n\n${contextBlock(cartR.data, profR.data)}\nStructured constraints extracted: ${JSON.stringify(compact(state.constraints))}${r.quantity ? `\nRequested quantity: ${r.quantity}` : ""}`,
           history, ROLE_TOOLS.discovery, { local: { submit_shortlist: (a) => { shortlist = a as unknown as Shortlist; return { ok: true }; } }, localTools: [SHORTLIST_TOOL], stopOnLocal: true });
-        const sl = shortlist as Shortlist | null;
+        let sl = shortlist as Shortlist | null;
         const picks = sl?.picks.filter((p) => facts.dishIds.has(p.dish_id) && state.seenDishes[p.dish_id]) ?? [];
         pickedIds = picks.map((p) => p.dish_id);
         if ((sl?.picks.length ?? 0) - picks.length) trace.push({ type: "grounding", dropped_unseen_picks: (sl?.picks.length ?? 0) - picks.length });
-        const discText = sl?.message_to_user ?? disc.text;
+        let discText = sl?.message_to_user ?? disc.text;
+        const found = () => ((lastSearch as { results?: unknown[] } | null)?.results ?? []).length;
+        if (!picks.length && !found() && state.constraints.query) {
+          await exec("search_restaurants", { query: state.constraints.query, limit: 5 }, true);
+          if (found()) { sl = null; discText = ""; shortlist = null; }
+        }
         // Safety net: the model ended discovery WITHOUT submitting a shortlist although a search returned eligible dishes.
         // Present the server's own top-ranked matches (data-built, grounded) and let the user choose; never pick silently.
         const ls = lastSearch as { results?: { name: string; dishes?: { dish_id: string; name: string; price_inr: number; eta_minutes: number | null }[] }[]; query_note?: string } | null;
@@ -354,12 +416,21 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         const named = (lastSearch as { named_dishes?: string[] } | null)?.named_dishes ?? [];
         const chosen = state.seenDishes[picks[0]?.dish_id ?? ""]?.name.toLowerCase() ?? "";
         const mismatch = named.length > 0 && !named.some(name => chosen.includes(name.toLowerCase()));
+        /** What was just listed, in the order the reply names it. */
+        const remember = (ids: string[], reply: string) => {
+          const at = (id: string) => { const d = state.seenDishes[id]!; const i = reply.indexOf(d.name); return i < 0 ? reply.length : i; };
+          state.choices = { dishIds: [...ids].sort((a, b) => at(a) - at(b)).slice(0, 5), quantity: r.quantity ?? 1, said: userText.slice(0, 200), shown: true };
+        };
         if (!sl && top.length) {
           pickedIds = top.map((d) => d.dish_id);
           trace.push({ type: "discovery_fallback", reason: "no_shortlist_submitted", offered: pickedIds });
-          finalText = `Here are the best matches that fit your constraints: ${top.map((d) => `${d.name} from ${d.restaurant} (₹${d.price_inr}${d.eta_minutes != null ? `, about ${d.eta_minutes} min` : ""})`).join("; ")}.${ls?.query_note ? " Note: " + ls.query_note : ""} Which one would you like?`;
+          const list = top.map((d) => `${d.name} — ${d.restaurant} (₹${d.price_inr}${d.eta_minutes != null ? `, ${d.eta_minutes} min` : ""})`).join("; ");
+          const note = ls?.query_note ? ` Note: ${ls.query_note}` : "";
+          finalText = inUserLanguage(userText, `Here are the best matches that fit your constraints: ${list}.${note} Which one would you like?`, `Aapke liye yeh best matches hain: ${list}.${note} Kaunsa chahiye?`, `आपके लिए ये अच्छे विकल्प हैं: ${list}।${note} कौन सा चाहिए?`);
+          remember(pickedIds, finalText);
         } else if (r.route === "browse" || picks.length === 0) {
-          finalText = discText ? withNextStep(discText, picks.length > 0, userText) : "I couldn't find anything that fits all your constraints.";
+          finalText = discText ? withNextStep(discText, picks.length > 0, userText) : inUserLanguage(userText, "I couldn't find anything that fits all your constraints.", "Aapki saari shartein poori karne wali koi dish nahi mili.", "आपकी सभी शर्तें पूरी करने वाली कोई डिश नहीं मिली।");
+          if (picks.length) remember(pickedIds, finalText);
         } else if (mismatch || sl?.substitutes_requested_item || (requestedItem && !state.seenDishes[picks[0]!.dish_id]!.name.toLowerCase().includes(requestedItem.toLowerCase()))) {
           // The user asked for a specific item and discovery found only a DIFFERENT dish. Never add it silently:
           // offer it (data-built text, verified name/price) and wait for an explicit yes. Any older preview is dropped so "yes" cannot approve it.
@@ -382,6 +453,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // Authoritative cart refresh after any mutation so the UI reflects server truth.
       if (cartMutated) { const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data; }
+      // A changed cart always comes with its summary: models sometimes swapped a dish and only described one.
+      if (cartMutated && !lastPreview && ((lastCart as { items?: unknown[] } | null)?.items?.length)) {
+        const pv = await exec("preview_order", {}); if (pv.ok) capturePreview(pv.data);
+      }
       await finishText();
       await finish();
     } catch (e) {
@@ -422,7 +497,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       const defs = [...mcp!.tools.filter((t) => allowed.includes(t.name)), ...(opts.localTools ?? [])];
       const msgs: ModelMessage[] = [
         ...history.map((m) => ({ role: m.role, content: m.text }) as ModelMessage),
-        { role: "user", content: `<user_message>${userPromptWrap(userPrompt)}</user_message>` },
+        { role: "user", content: `<user_message>${userPromptWrap(userPrompt)}</user_message>${replyHint(userText)}` },
       ];
       const deadline = Date.now() + 70_000; let text = "";
       for (let step = 0; step < maxSteps; step++) {
@@ -505,7 +580,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       const options = pickOptions((found.data as { results: Parameters<typeof pickOptions>[0] }).results, query, (state.constraints.maxTotalInr ?? Infinity) / quantity);
       if (options.length < 2) return false;
       pickedIds = options.map((o) => o.dish_id);
-      state.choices = { dishIds: pickedIds, quantity, said: userText.slice(0, 200) };
+      state.choices = { dishIds: pickedIds, quantity, said: userText.slice(0, 200), shown: false };
       trace.push({ type: "options_offered", query, dish_ids: pickedIds });
       sink({ type: "choices", dish_ids: pickedIds });
       const list = options.map((o: Option, i) => `${i + 1}. ${o.name} — ${o.restaurant}, ${inr(o.price_inr)}, ${o.rating}★${o.eta_minutes != null ? `, ${o.eta_minutes} min` : ""}`).join("\n");
@@ -536,6 +611,63 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       capturePreview(pv.data);
       const what = `${quantity} × ${d.name}, ${inr(Number(pv.data.total_inr))}`;
       say(inUserLanguage(said, `Added ${what}. The summary is below; reply "yes" to place it, or tell me what to change.`, `${what} add kar diya. Summary neeche hai; order karne ke liye "haan" bolo, ya batao kya badalna hai.`, `${what} जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`));
+    }
+
+    async function swapDish(by: Swap, line: { dish_id: string; name: string }) {
+      const t = (english: string, hinglish: string, hindi: string) => inUserLanguage(userText, english, hinglish, hindi);
+      const restaurant = (cartCtx.cart as { restaurant: { restaurant_id: string; name: string } }).restaurant;
+      const menu = await exec("get_menu", { restaurant_id: restaurant.restaurant_id });
+      lastCart = cartCtx.cart;
+      if (!menu.ok) { say(`${t("I couldn't read the menu, so nothing changed.", "Menu nahi padh paya, kuch nahi badla.", "मेन्यू नहीं पढ़ पाया, कुछ नहीं बदला।")} ${menu.error.message}`); return; }
+      const next = pickSwap((menu.data as { menu: MenuDish[] }).menu, line.dish_id, by);
+      const want = by === "cheaper" ? t("cheaper", "sasta", "सस्ता") : t("less spicy", "kam teekha", "कम तीखा");
+      if (!next) { say(t(`${restaurant.name} has nothing ${want} like ${line.name} that fits your profile, so your cart is unchanged.`, `${restaurant.name} mein ${line.name} jaisa ${want} option nahi mila, cart waisa hi hai.`, `${restaurant.name} में ${line.name} जैसा ${want} विकल्प नहीं मिला, कार्ट वैसा ही है।`)); return; }
+      const swapped = await exec("replace_cart_item", { old_dish_id: line.dish_id, new_dish_id: next.dish_id });
+      if (!swapped.ok) { say(`${t("I couldn't swap it, so your cart is unchanged.", "Swap nahi ho paya, cart waisa hi hai.", "बदल नहीं पाया, कार्ट वैसा ही है।")} ${swapped.error.message}`); return; }
+      const pv = await exec("preview_order", {});
+      const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data;
+      const done = t(`Swapped ${line.name} for ${next.name} (${inr(next.price_inr)}), which is ${want}.`, `${line.name} ki jagah ${next.name} (${inr(next.price_inr)}) rakh diya, jo ${want} hai.`, `${line.name} की जगह ${next.name} (${inr(next.price_inr)}) रख दिया, जो ${want} है।`);
+      if (!pv.ok) { say(`${done} ${pv.error.message}`); return; }
+      capturePreview(pv.data);
+      say(`${done} ${t('Reply "yes" to place it.', 'Order karne ke liye "haan" bolo.', 'ऑर्डर करने के लिए "हाँ" बोलें।')}`);
+    }
+
+    async function aboutOrder(orderId: string, cancel: boolean) {
+      const t = (english: string, hinglish: string, hindi: string) => inUserLanguage(userText, english, hinglish, hindi);
+      const r = cancel ? await exec("cancel_order", { order_id: orderId }) : await exec("track_order", { order_id: orderId });
+      if (!r.ok) { say(`${cancel ? t("I couldn't cancel the order.", "Order cancel nahi ho paya.", "ऑर्डर कैंसिल नहीं हो पाया।") : t("I couldn't check the order.", "Order check nahi kar paya.", "ऑर्डर की जानकारी नहीं ले पाया।")} ${r.error.message}`); return; }
+      const o = r.data as { status: string; restaurant: { name: string }; total_inr: number; minutes_remaining: number };
+      const where = `${o.restaurant.name}, ${inr(o.total_inr)}`;
+      if (o.status === "CANCELLED") { say(t(`Your order from ${where} is cancelled.`, `Aapka order (${where}) cancel ho gaya hai.`, `आपका ऑर्डर (${where}) कैंसिल हो गया है।`)); return; }
+      const status = o.status.toLowerCase().replace(/_/g, " ");
+      const left = o.status === "DELIVERED" ? "" : t(` About ${o.minutes_remaining} min to go.`, ` Lagbhag ${o.minutes_remaining} min aur.`, ` लगभग ${o.minutes_remaining} min बाकी।`);
+      say(t(`Your order from ${where} is ${status}.${left}`, `Aapka order (${where}) abhi "${status}" hai.${left}`, `आपका ऑर्डर (${where}) अभी "${status}" है।${left}`));
+    }
+
+    /** Change or remove the single cart line through the same checked tools, then show a fresh summary. */
+    async function editCart(edit: CartEdit, line: { dish_id: string; name: string; quantity: number }) {
+      const t = (english: string, hinglish: string, hindi: string) => inUserLanguage(userText, english, hinglish, hindi);
+      const refresh = async () => { const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data; };
+      if (edit.kind === "remove") {
+        const gone = await exec("remove_from_cart", { dish_id: line.dish_id });
+        if (!gone.ok) { say(`${t("I couldn't remove it.", "Hata nahi paya.", "हटा नहीं पाया।")} ${gone.error.message}`); return; }
+        await refresh();
+        say(t(`Removed ${line.name}. Your cart is empty.`, `${line.name} hata diya. Cart ab khali hai.`, `${line.name} हटा दिया। कार्ट अब खाली है।`));
+        return;
+      }
+      const quantity = edit.kind === "set" ? edit.n : line.quantity + edit.n;
+      const changed = await exec("update_cart_item", { dish_id: line.dish_id, quantity });
+      if (!changed.ok) {
+        lastCart = cartCtx.cart;
+        say(`${t(`I couldn't make it ${quantity}, so your cart is unchanged.`, `${quantity} nahi kar paya, cart waisa hi hai.`, `${quantity} नहीं कर पाया, कार्ट वैसा ही है।`)} ${changed.error.message}`);
+        return;
+      }
+      const pv = await exec("preview_order", {});
+      await refresh();
+      if (!pv.ok) { say(`${t("Updated your cart, but I couldn't prepare the summary. Nothing was ordered.", "Cart update ho gaya, lekin summary nahi ban payi. Kuch order nahi hua.", "कार्ट बदल गया, लेकिन सारांश नहीं बन पाया। कुछ ऑर्डर नहीं हुआ।")} ${pv.error.message}`); return; }
+      capturePreview(pv.data);
+      const what = `${quantity} × ${line.name}, ${inr(Number(pv.data.total_inr))}`;
+      say(t(`Now ${what}. The summary is below; reply "yes" to place it.`, `Ab ${what} hai. Summary neeche hai; order karne ke liye "haan" bolo.`, `अब ${what} है। सारांश नीचे है; ऑर्डर करने के लिए "हाँ" बोलें।`));
     }
 
     /** "My usual" answered from real order history. Returns false when the request says more than that, so the specialists handle it. */
@@ -583,10 +715,11 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       emitText(finalText);
     }
     function fallbackText(): string {
-      if (state.pending && lastPreview) return `I've prepared your order summary below (${inr(Number((lastPreview as { total_inr: number }).total_inr))}). Nothing is ordered yet — reply "yes" to place it, or tell me what to change.`;
-      if (lastCart && (lastCart.items as unknown[]).length) return "Here's your current cart, straight from the system. Nothing has been ordered yet.";
-      if (lastSearch && ((lastSearch.results as unknown[] | undefined) ?? []).length) return "Here are matching options from the menu, straight from the system.";
-      return "I couldn't complete that reliably, so I've stopped without changing anything. Could you rephrase or give me a bit more detail?";
+      const t = (english: string, hinglish: string, hindi: string) => inUserLanguage(userText, english, hinglish, hindi);
+      if (state.pending && lastPreview) { const total = inr(Number((lastPreview as { total_inr: number }).total_inr)); return t(`I've prepared your order summary below (${total}). Nothing is ordered yet — reply "yes" to place it, or tell me what to change.`, `Order summary neeche hai (${total}). Abhi kuch order nahi hua; place karne ke liye "haan" bolo, ya batao kya badalna hai.`, `ऑर्डर का सारांश नीचे है (${total})। अभी कुछ ऑर्डर नहीं हुआ; ऑर्डर करने के लिए "हाँ" बोलें, या बताइए क्या बदलना है।`); }
+      if (lastCart && (lastCart.items as unknown[]).length) return t("Here's your current cart, straight from the system. Nothing has been ordered yet.", "Yeh raha aapka cart, seedha system se. Abhi kuch order nahi hua.", "यह रहा आपका कार्ट, सीधे सिस्टम से। अभी कुछ ऑर्डर नहीं हुआ।");
+      if (lastSearch && ((lastSearch.results as unknown[] | undefined) ?? []).length) return t("Here are matching options from the menu, straight from the system.", "Yeh rahe menu ke matching options, seedha system se.", "ये रहे मेन्यू के मिलते-जुलते विकल्प, सीधे सिस्टम से।");
+      return t("I couldn't complete that reliably, so I've stopped without changing anything. Could you rephrase or give me a bit more detail?", "Main yeh pakke taur par nahi kar paya, isliye kuch badla nahi. Thoda aur detail mein batao?", "मैं यह पक्के तौर पर नहीं कर पाया, इसलिए कुछ नहीं बदला। थोड़ा और विस्तार से बताएँगे?");
     }
 
     async function finish() {

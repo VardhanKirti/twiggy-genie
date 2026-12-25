@@ -43,7 +43,7 @@ const ORDINALS = [
 /** "चार" or "four" alone is a pick; inside a sentence it is a quantity, and "दो" is also "give". */
 const COUNTS = ["one एक ek", "two दो do", "three तीन teen", "four चार char chaar", "five पांच पाँच paanch panch"].map((w) => w.split(" "));
 const FILLER = new Set(("the one option number no add order please pls i want ill take wala wali vala karo kar do mujhe mera " +
-  "वाला वाली वाले कर करो दो दीजिए नंबर ऐड एड आर्डर ऑर्डर मुझे चाहिए").split(" "));
+  "वाला वाली वाले कर करो दो दीजिए नंबर ऐड एड आर्डर ऑर्डर मुझे चाहिए जोड़ जोड़ो डाल डालो jod jodo daal dalo").split(" "));
 
 /** "2", "चार", "the second one", "doosra wala" → its position. Anything that says more than a position returns null and is read normally. */
 export function choiceIndex(text: string, count: number): number | null {

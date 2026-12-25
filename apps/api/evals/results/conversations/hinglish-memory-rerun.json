@@ -1,0 +1,93 @@
+{
+ "at": "2026-12-24T17:25:21.788Z",
+ "prompt_version": "genie-prompts/1.4",
+ "models": {
+  "router": [
+   "groq:openai/gpt-oss-20b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "support": [
+   "groq:openai/gpt-oss-20b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "discovery": [
+   "gemini:gemini-3.5-flash-lite",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "groq:openai/gpt-oss-120b"
+  ],
+  "cart": [
+   "groq:openai/gpt-oss-120b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "judge": [
+   "openrouter:nvidia/nemotron-3.5-super-vl:free"
+  ]
+ },
+ "report": [
+  {
+   "id": "hinglish-memory",
+   "about": "Hinglish: peanut-free and budget remembered, quantity change, approve",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "bhai mujhe paneer ki koi dish chahiye, moongphali se allergy hai, 900 ke andar",
+     "reply": "Aapka order summary ready ho gaya hai:\n\nKadai Paneer (Special) — 1 plate — ₹228\nRestaurant: Masala Kitchen 17\nTotal: ₹228 (budget ₹900 ke andar hai)\nETA: 19 min | Delivery: Pune\n\nYe summary approve karte hain ya koi change karna hai?",
+     "cart": [
+      "1x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "isko do kar do",
+     "reply": "Ab 2 × Kadai Paneer (Special), ₹456 hai. Summary neeche hai; order karne ke liye \"haan\" bolo.",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "mere cart mein kya hai?",
+     "reply": "Aapke cart mein hai:\n\nKadai Paneer (Special) — 2 plates — ₹456\nRestaurant: Masala Kitchen 17\nTotal: ₹456\nDelivery: Pune | ETA: 19 min\n\nOrder book karna hai ya koi change karna hai?",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [],
+     "problems": []
+    },
+    {
+     "say": "order kar do",
+     "reply": "Yeh rahi aapki order summary (₹456). Abhi kuch order nahi hua; place karne ke liye \"haan\" bolo.",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "haan",
+     "reply": "Masala Kitchen 17 se aapka order place ho gaya — ₹456, lagbhag 19 min mein delivery. Yeh simulated demo order hai: asli khana ya payment nahi. Live status neeche dikhega.",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  }
+ ]
+}

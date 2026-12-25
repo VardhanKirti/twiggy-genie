@@ -113,7 +113,7 @@ export function groundCheck(text: string, f: Facts): GroundIssue[] {
 
 export interface Executed { ok: Set<string> } // tool names that SUCCEEDED this turn
 
-export interface ClaimIssue { claim: "order_placed" | "added_to_cart" | "cancelled"; }
+export interface ClaimIssue { claim: "order_placed" | "added_to_cart" | "cancelled" | "removed_from_cart"; }
 export function claimCheck(text: string, ex: Executed): ClaimIssue[] {
   const out: ClaimIssue[] = [];
   const t = text.toLowerCase();
@@ -129,6 +129,7 @@ export function claimCheck(text: string, ex: Executed): ClaimIssue[] {
   if (/order (place |confirm )?(ho ?gaya|ho chuka|kar diya|laga diya)|order (kar|place kar) diya|ऑर्डर (प्लेस |कन्फर्म )?(हो गया|कर दिया)/.test(t) && !ex.ok.has("place_order")) add("order_placed");
   if (/(add|daal) (kar diya|ho gaya)|cart (mein|me) .{0,40}(daal|add kar) ?diya|कार्ट में .{0,40}(डाल|जोड़|ऐड)/.test(t) && !["add_to_cart", "update_cart_item", "replace_cart_item"].some((n) => ex.ok.has(n))) add("added_to_cart");
   if (/cancel (kar diya|ho gaya)|(कैंसिल|रद्द) (कर दिया|हो गया)/.test(t) && !ex.ok.has("cancel_order")) add("cancelled");
+  if (/(i(’|')?ve removed|i have removed|removed .{0,60} from your cart|cart (se .{0,30})?(hata|nikal) ?diya|कार्ट से .{0,40}(हटा|निकाल) ?(दिया|दी))/.test(t) && !["remove_from_cart", "replace_cart_item", "clear_cart"].some((n) => ex.ok.has(n))) add("removed_from_cart");
   return out;
 }
 

@@ -517,3 +517,52 @@ describe("Genie: a pick from another restaurant asks before replacing the cart",
     expect(r.text).not.toContain(wanted);
   });
 });
+
+describe("Genie: follow-ups that must not depend on a model", () => {
+  it("edits the only cart line, then answers where the order is and cancels it in Hindi", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    const first = await turn(u.userId, { message: "order the masala dosa from R001" });
+    const say = async (message: string) => { fresh(); llm.forbid = true; return turn(u.userId, { conversationId: first.conv, message }); };
+
+    const two = await say("इसे दो कर दो");
+    expect((two.ev("preview")[0]!.preview as { items: { quantity: number }[] }).items.map((i) => i.quantity)).toEqual([2]);
+    await say("हाँ");
+    expect(await orderCount(u.userId)).toBe(1);
+
+    expect((await say("where is it?")).text).toMatch(/is placed/);
+    const cancelled = await say("हाँ, कैंसिल कर दो");
+    expect(cancelled.text).toMatch(/कैंसिल हो गया/);
+    const [o] = await ctxRef.db.select().from(orders).where(eq(orders.userId, u.userId));
+    expect(o!.status).toBe("CANCELLED");
+  });
+
+  it("shows the summary even when the cart model changes the cart and skips the preview", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    const box = scriptOrder();
+    const first = await turn(u.userId, { message: "order the masala dosa from R001" });
+    fresh(); llm.router = () => route("modify_cart");
+    llm.steps = [() => ({ toolCalls: [call("update_cart_item", { dish_id: box.dish, quantity: 3 })] }), () => ({ text: "Changed it. Reply yes to place it." })];
+    const t = await turn(u.userId, { conversationId: first.conv, message: "change the quantity to suit a small party" });
+    expect(t.ev("preview")).toHaveLength(1);
+  });
+});
+
+describe("Genie: go ahead after an interruption", () => {
+  it("shows the summary of the cart you already have, without a model, and orders only on the next yes", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    const first = await turn(u.userId, { message: "order the masala dosa from R001" });
+    fresh(); llm.router = () => route("other"); llm.steps = [() => ({ text: "You have a masala dosa in your cart." })];
+    await turn(u.userId, { conversationId: first.conv, message: "what is in there?" });
+    fresh(); llm.forbid = true;
+    const go = await turn(u.userId, { conversationId: first.conv, message: "order kar do" });
+    expect(go.ev("preview")).toHaveLength(1);
+    expect(await orderCount(u.userId)).toBe(0);
+    await turn(u.userId, { conversationId: first.conv, message: "haan" });
+    expect(await orderCount(u.userId)).toBe(1);
+  });
+});

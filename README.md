@@ -26,7 +26,7 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 ## Release evidence
 
-The full historical baseline covered 40/40 supplied intents at 71.7% strict success. The newer provider-chain subset passed 8/8 scored runs, with four infrastructure exclusions. Recorded cost is unavailable. The current 95% objective remains open. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.
+The first baseline passed 71.7% of the 40 supplied intents strictly. On 2026-12-24 all 40 passed (53 of 53 runs), with 0 critical safety violations; free-provider limits split that run, and the supplied cases were not re-run after the last agent changes. Recorded cost is unavailable. The 95% objective was met on that run, but has not been confirmed on the final code. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.
 
 ## Quickstart
 ```powershell

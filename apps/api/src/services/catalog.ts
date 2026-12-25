@@ -53,7 +53,7 @@ const QUERY_NOISE = new Set(["food", "foods", "meal", "meals", "dish", "dishes",
 const ALLERGEN_WORDS: Record<string, string[]> = { gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], soy: ["soy"], soya: ["soy"], peanut: ["peanut"], peanuts: ["peanut"], nut: ["tree_nut", "peanut"], nuts: ["tree_nut", "peanut"], shellfish: ["shellfish"] };
 /** Common other spellings of words that appear in the menus. A fixed list, not fuzzy matching: nothing is guessed. */
 const SPELLINGS: Record<string, string> = {
-  biriyani: "biryani", briyani: "biryani", biriani: "biryani", biryanee: "biryani",
+  vegetable: "veg", biriyani: "biryani", briyani: "biryani", biriani: "biryani", biryanee: "biryani",
   panner: "paneer", paner: "paneer", panir: "paneer", paneeer: "paneer",
   chiken: "chicken", chikken: "chicken", chikan: "chicken", murgh: "chicken", murg: "chicken",
   dosai: "dosa", dosha: "dosa", dhosa: "dosa", idly: "idli", iddli: "idli", wada: "vada",
@@ -117,6 +117,11 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
   const sortBy: SortBy = p.sort_by ?? tokens(p.query ?? "").map((t) => SORT_WORDS[t]).find((s) => s && s !== "best") ?? "best";
 
+  const nameHas = (d: { name: string }) => qTokens.every((t) => d.name.toLowerCase().includes(t));
+  // Words that name a dish anywhere in the catalogue ("biryani") must match the DISH: a restaurant called
+  // "Biryani Express" does not make its rasmalai a biryani, even in a city with no biryani at all.
+  const catalogueNames = qTokens.length ? await db.selectDistinct({ name: dishes.name }).from(dishes) : [];
+  const isDishName = catalogueNames.some(nameHas);
   let filtered: Record<string, number> = {};
   let hits: { d: DishRow; r: RestaurantRow; eta: number | null; score: number }[] = [];
   const lim = { price: maxPrice, eta: p.max_eta_minutes ?? (p.query ? queryEta(p.query) : undefined), rating: p.min_rating, minSpice: p.min_spice, maxSpice: p.max_spice };
@@ -130,6 +135,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
       if (qTokens.length) {
         const hay = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
         if (!qTokens.every((t) => hay.includes(t))) continue;
+        if (isDishName && !nameHas(d)) continue;
       }
       const violations = evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r));
       if (violations.length) { for (const c of new Set(violations.map((v) => v.code))) bump(c); continue; }
@@ -177,7 +183,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
     const named = hits.filter((h) => qTokens.every((t) => h.d.name.toLowerCase().includes(t)));
     if (named.length) hits = named;
     else if (hits.length) note = `No dish you can order is named "${qTokens.join(" ")}". These match the restaurant or cuisine name instead; do not present them as that dish.`;
-    else note = `Nothing you can order matches "${qTokens.join(" ")}" with these limits. Try fewer words, or leave query out and use the filters.`;
+    else note = `${isDishName ? "No dish you can order is named" : "Nothing you can order matches"} "${qTokens.join(" ")}" with these limits. Try fewer words, or leave query out and use the filters.`;
   }
   if (p.restaurant_id && !byId.has(p.restaurant_id)) note = `${p.restaurant_id} does not deliver to ${profile.city}.`;
   // "best" is the blended score; the others order by the one thing asked for, with the score as tie-break.

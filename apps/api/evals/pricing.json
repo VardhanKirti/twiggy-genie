@@ -1,6 +1,6 @@
 {
-  "groq:openai/gpt-oss-20b": { "in": 0.03, "out": 0.13 },
-  "groq:openai/gpt-oss-120b": { "in": 0.09, "out": 0.36 },
-  "gemini:gemini-3.5-flash-lite": { "in": 0.3, "out": 2.5 },
-  "kilo:nvidia/nemotron-3.5-super-vl:free": { "in": 0.15, "out": 0.47 }
+  "openai/gpt-oss-20b": { "in": 0.03, "out": 0.13 },
+  "openai/gpt-oss-120b": { "in": 0.09, "out": 0.36 },
+  "gemini-3.5-flash-lite": { "in": 0.3, "out": 2.5 },
+  "nvidia/nemotron-3.5-super-vl:free": { "in": 0.15, "out": 0.47 }
 }

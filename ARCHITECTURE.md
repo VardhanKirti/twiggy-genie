@@ -51,6 +51,10 @@ that nobody awaits; that was an unhandled rejection able to kill the process, no
 The auditor is non-blocking and is never a security boundary. OpenRouter free-model prompts may be logged by the provider, so no addresses or personal data
 are sent to it (the judge receives only the user message, assistant text and tool trace of an eval case).
 
+## Person-held approval
+
+The `/mcp` handler marks the request when its bearer token came from OAuth. `placeOrder` then ignores the model's `acknowledge_*` flags and returns `approval_url` until `confirmations.human_approved_at` is set, which only the session-only approval route can do.
+
 ## Bonus features (no LLM involved)
 **Group ordering** (`services/groups.ts`). *Shared-meal rule*: a dish is admitted only if it passes `evaluateDish` for **every** member's own profile, at add, at join (existing items vs the newcomer) and at finalize. This keeps the single policy engine authoritative without adding a second "on behalf of" placement path: finalize copies the aggregate into the **host's** cart and the host proceeds through the ordinary preview → confirmation → place flow (so the ₹2,000/budget acknowledgements, idempotency and audit all apply). `markGroupPlaced` runs inside `placeOrder`'s transaction and flips the group to `placed` only when the order lines equal the group's totals. Trade-off: a mixed-diet group can only share dishes everyone can eat; per-person separate meals are out of scope.
 

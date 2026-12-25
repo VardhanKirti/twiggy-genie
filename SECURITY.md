@@ -29,6 +29,10 @@ external MCP client are **untrusted**. The only trusted components are the authe
 | The MCP Apps view is read-only, has no network access and writes catalogue text as text | `mcp/widget.ts` | `e2e/mcp-app.spec.ts` |
 | Taste preferences can never relax safety rules (separate table, strict schema) | `services/preferences.ts` | `preferences.test.ts` |
 
+## Approval held by a person
+
+For OAuth-connected assistants, an order that needs extra consent is placed only after `POST /api/approvals/{id}` from the person's browser session (cookie, CSRF header and origin check; bearer tokens are rejected). The approval is bound to the same confirmation, so a changed cart, price or profile voids it. Tests: `apps/api/test/approval.test.ts`. Limits: ordinary orders under the limits still rely on the assistant asking first, and eval tokens keep the flag-based second step.
+
 ## Known limitations (honest)
 * Allergen filtering uses dataset metadata. It is **not** a guarantee against real-world cross-contamination and the UI says so.
 * Rate limits are in-memory per process; a multi-instance deployment needs a shared store.

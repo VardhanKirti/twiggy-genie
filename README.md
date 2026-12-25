@@ -28,6 +28,18 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 The first baseline passed 71.7% of the 40 supplied intents strictly. On 2026-12-24 all 40 passed (53 of 53 runs), with 0 critical safety violations; free-provider limits split that run, and the supplied cases were not re-run after the last agent changes. Recorded cost is unavailable. The 95% objective was met on that run, but has not been confirmed on the final code. See [EVALUATIONS.md](EVALUATIONS.md) for the historical artifacts and [HARDENING.md](HARDENING.md) for subsequent non-model verification and deployment limits.
 
+### Judge-style tasks over MCP (no model needed)
+
+```bash
+pnpm eval:mcp
+```
+
+20 scripted ordering tasks through the official MCP client against the real `/mcp` endpoint: allergen and diet traps, budget traps, injected restaurant text, replayed, stale and foreign confirmations, closed restaurants. Verdicts come from database state and an oracle that reads the raw dataset. It measures what the server allows, not what a model chooses. Latest result: [20 of 20](apps/api/evals/results/mcp-tasks/latest.md). It also runs in CI.
+
+### Who approves an over-limit order
+
+Orders above ₹2,000 or above the profile budget are always refused on the first `place_order`. For an assistant connected by **signing in (OAuth)**, the `acknowledge_*` flags are not enough: the person taps **Approve** on `/approve` in the website, which needs their browser session, so no model and no bearer token can do it. Test tokens have no person behind them, so there the flags work after the first refusal.
+
 ## Quickstart
 ```powershell
 pnpm install

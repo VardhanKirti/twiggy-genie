@@ -95,13 +95,22 @@ export function queryTokens(q: string, excluded: readonly string[]): string[] {
     });
 }
 
+/** The menu is seeded once and never edited at run time, so its distinct dish names are read once per database. */
+const nameCache = new WeakMap<Db, Promise<{ name: string }[]>>();
+function dishNames(db: Db) {
+  let n = nameCache.get(db);
+  if (!n) { n = db.selectDistinct({ name: dishes.name }).from(dishes).then((rows) => rows); nameCache.set(db, n); n.catch(() => nameCache.delete(db)); }
+  return n;
+}
+
 /**
  * Discovery. Policy eligibility is applied FIRST and unconditionally; only eligible dishes are
  * ever ranked or returned. `filtered_out` explains (by count) what was removed so callers can be honest.
  */
 export async function searchRestaurants(db: Db, userId: string, p: SearchParams) {
   const request = " " + tokens(p.request_text ?? "").join(" ") + " ";
-  const names = p.request_text ? await db.selectDistinct({ name: dishes.name }).from(dishes) : [];
+  const catalogueNames = p.request_text || p.query ? await dishNames(db) : [];
+  const names = p.request_text ? catalogueNames : [];
   const namedDishes = [...new Set(names.map(({ name }) => name.replace(/\s*\([^)]*\)$/, "").trim())
     .filter(name => request.includes(" " + tokens(name).join(" ") + " ")))];
   const profile = await getProfile(db, userId);
@@ -123,7 +132,6 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const nameHas = (d: { name: string }) => hasAll(d.name);
   // Words that name a dish anywhere in the catalogue ("biryani") must match the DISH: a restaurant called
   // "Biryani Express" does not make its rasmalai a biryani, even in a city with no biryani at all.
-  const catalogueNames = qTokens.length ? await db.selectDistinct({ name: dishes.name }).from(dishes) : [];
   const isDishName = catalogueNames.some(nameHas);
   let filtered: Record<string, number> = {};
   let hits: { d: DishRow; r: RestaurantRow; eta: number | null; score: number }[] = [];

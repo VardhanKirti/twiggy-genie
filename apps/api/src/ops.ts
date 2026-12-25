@@ -157,7 +157,7 @@ const defs = [
   },
   {
     name: "preview_order", title: "Validate the cart and get a confirmation id", kind: "write", idempotent: false,
-    description: "Validates the whole cart against the user's diet, allergens, budget and restaurant availability, and returns the order summary + a single-use `confirmation_id` valid ~5 minutes. SHOW THE SUMMARY TO THE USER and obtain their explicit approval of it before calling place_order. A new preview invalidates earlier ones; any cart/price/profile change invalidates this one. `requires_acknowledgement` lists extra consents needed (orders above ₹2,000; over the default budget).",
+    description: "Validates the whole cart against the user's diet, allergens, budget and restaurant availability, and returns the order summary + a single-use `confirmation_id` valid ~5 minutes. SHOW THE SUMMARY TO THE USER and obtain their explicit approval of it before calling place_order. Pass `max_total_inr` and `exclude_allergens` here too if the user stated them. A new preview invalidates earlier ones; any cart/price/profile change invalidates this one. `requires_acknowledgement` lists extra consents needed (orders above ₹2,000; over the default budget).",
     input: { ...safetyInputs, max_total_inr: z.number().positive().multipleOf(0.01).optional() },
     output: z.object({
       confirmation_id: z.string(), expires_at: z.string(), expires_in_seconds: z.number(), cart_version: z.number(),

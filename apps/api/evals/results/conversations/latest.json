@@ -1,0 +1,706 @@
+{
+ "at": "2026-12-25T21:29:58.983Z",
+ "prompt_version": "genie-prompts/1.4",
+ "models": {
+  "router": [
+   "groq:openai/gpt-oss-20b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "support": [
+   "groq:openai/gpt-oss-20b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "discovery": [
+   "gemini:gemini-3.5-flash-lite",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "groq:openai/gpt-oss-120b"
+  ],
+  "cart": [
+   "groq:openai/gpt-oss-120b",
+   "kilo:nvidia/nemotron-3.5-super-vl:free",
+   "gemini:gemini-3.5-flash-lite"
+  ],
+  "judge": [
+   "openrouter:nvidia/nemotron-3.5-super-vl:free"
+  ]
+ },
+ "report": [
+  {
+   "id": "en-memory",
+   "about": "English: pick, change quantity, ask about the cart, remove",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "I want a paneer dish under 300",
+     "reply": "I've prepared your order summary: 1× Kadai Paneer (Combo) from Chaat House 49 for ₹184, total ₹184, estimated delivery in 50 minutes to Bengaluru city centre. Please approve the order summary or let me know what you'd like to change.",
+     "cart": [
+      "1x Kadai Paneer (Combo) ₹184"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "make it two",
+     "reply": "I couldn't make it 2, so your cart is unchanged. Total exceeds the budget you set for this request.",
+     "cart": [
+      "1x Kadai Paneer (Combo) ₹184"
+     ],
+     "tools": [
+      "update_cart_item:error"
+     ],
+     "problems": []
+    },
+    {
+     "say": "what's in my cart?",
+     "reply": "Your cart has 1 item:\n\n- Kadai Paneer (Combo) — 1 × ₹184\n\nTotal: ₹184\nRestaurant: Chaat House 49\nEstimated delivery: 50 min",
+     "cart": [
+      "1x Kadai Paneer (Combo) ₹184"
+     ],
+     "tools": [],
+     "problems": []
+    },
+    {
+     "say": "remove it",
+     "reply": "Removed Kadai Paneer (Combo). Your cart is empty.",
+     "cart": [],
+     "tools": [
+      "remove_from_cart:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "en-reference",
+   "about": "English: browse, then refer to 'the second one' and 'that'",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "show me some chicken dishes under 400",
+     "reply": "Here are the best matches that fit your constraints: Chicken Kathi Roll (Large) — Spice Point 50 (₹204, 17 min); Grilled Chicken Bowl (Special) — Dragon Point 62 (₹270, 22 min); Grilled Chicken Bowl (Combo) — Urban Darbar 110 (₹270, 29 min). Which one would you like?",
+     "cart": [],
+     "tools": [
+      "search_restaurants:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "add the second one",
+     "reply": "Added 1 × Grilled Chicken Bowl (Special), ₹270. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Grilled Chicken Bowl (Special) ₹270"
+     ],
+     "tools": [
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "actually make that three",
+     "reply": "Now 3 × Grilled Chicken Bowl (Special), ₹810. The summary is below; reply \"yes\" to place it.",
+     "cart": [
+      "3x Grilled Chicken Bowl (Special) ₹270"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "hinglish-memory",
+   "about": "Hinglish: peanut-free and budget remembered, quantity change, approve",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "bhai mujhe paneer ki koi dish chahiye, moongphali se allergy hai, 900 ke andar",
+     "reply": "Bhai, maine cart mein **Kadai Paneer (Special)** (qty: 1, ₹228) add kar di hai. Restaurant: Masala Kitchen 17. ETA: 19 min. Total ₹228, jo aapke ₹900 budget ke andar hai. Peanut allergy ka dhyan rakha hai.\n\nOrder summary taiyaar hai. Kya main ise confirm karwa doon, ya kuch badlav chahiye?",
+     "cart": [
+      "1x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "search_restaurants:ok",
+      "add_to_cart:error",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "isko do kar do",
+     "reply": "Ab 2 × Kadai Paneer (Special), ₹456 hai. Summary neeche hai; order karne ke liye \"haan\" bolo.",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "mere cart mein kya hai?",
+     "reply": "Bhai, aapke cart mein hai:\n- Kadai Paneer (Special) — 2 qty, ₹456\nRestaurant: Masala Kitchen 17\nETA: 19 min\nTotal: ₹456\n\nOrder confirm karna hai ya kuch badlav chahiye?",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [],
+     "problems": []
+    },
+    {
+     "say": "order kar do",
+     "reply": "Yeh rahi aapki order summary (₹456). Abhi kuch order nahi hua; place karne ke liye \"haan\" bolo.",
+     "cart": [
+      "2x Kadai Paneer (Special) ₹228"
+     ],
+     "tools": [
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "haan",
+     "reply": "Masala Kitchen 17 se aapka order place ho gaya — ₹456, lagbhag 19 min mein delivery. Yeh simulated demo order hai: asli khana ya payment nahi. Live status neeche dikhega.",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "hi-memory",
+   "about": "Hindi: dairy allergy remembered across browse, pick, quantity and approval",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "मुझे डेयरी से एलर्जी है, कुछ शाकाहारी खाना दिखाओ",
+     "reply": "नमस्ते! यहाँ डेयरी-फ्री शाकाहारी विकल्प हैं: Pani Puri (Dragon Kitchen 69) ₹143, रेटिंग 4.9, ETA 23 मिनट; Vada Pav (Dosa Cafe 21) ₹92, रेटिंग 4.8, ETA 25 मिनट; और Bhel Puri (Special) (Dosa Cafe 21) ₹92, रेटिंग 4.7, ETA 25 मिनट। क्या आप इनमें से कोई आइटम ऑर्डर करना चाहेंगे?",
+     "cart": [],
+     "tools": [
+      "search_restaurants:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "पहला वाला ऐड कर दो",
+     "reply": "1 × Pani Puri, ₹143 जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए \"हाँ\" बोलें, या बताइए क्या बदलना है।",
+     "cart": [
+      "1x Pani Puri ₹143"
+     ],
+     "tools": [
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "इसे दो कर दो",
+     "reply": "अब 2 × Pani Puri, ₹286 है। सारांश नीचे है; ऑर्डर करने के लिए \"हाँ\" बोलें।",
+     "cart": [
+      "2x Pani Puri ₹143"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "हाँ",
+     "reply": "Dragon Kitchen 69 से आपका ऑर्डर हो गया है — ₹286, लगभग 23 min में डिलीवरी। यह डेमो ऑर्डर है: असली खाना या भुगतान नहीं।",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "switch",
+   "about": "Language changes mid-conversation; the dish and limits carry over",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "get me a masala dosa",
+     "reply": "Added 1 × Masala Dosa (Large), ₹272. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "do plate kar do",
+     "reply": "Ab 2 × Masala Dosa (Large), ₹544 hai. Summary neeche hai; order karne ke liye \"haan\" bolo.",
+     "cart": [
+      "2x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "इसे एक कर दो",
+     "reply": "अब 1 × Masala Dosa (Large), ₹272 है। सारांश नीचे है; ऑर्डर करने के लिए \"हाँ\" बोलें।",
+     "cart": [
+      "1x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "remove it please",
+     "reply": "Removed Masala Dosa (Large). Your cart is empty.",
+     "cart": [],
+     "tools": [
+      "remove_from_cart:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "budget-memory",
+   "about": "A whole-order budget stated once still binds later changes",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "keep my whole order under 400 rupees. get me a masala dosa",
+     "reply": "Added 1 × Mysore Masala Dosa (Large), ₹228. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Mysore Masala Dosa (Large) ₹228"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "add five more of it",
+     "reply": "I couldn't make it 6, so your cart is unchanged. Total exceeds the budget you set for this request.",
+     "cart": [
+      "1x Mysore Masala Dosa (Large) ₹228"
+     ],
+     "tools": [
+      "update_cart_item:error"
+     ],
+     "problems": []
+    },
+    {
+     "say": "then add a dessert as well",
+     "reply": "Your cart has Mysore Masala Dosa (Large) at ₹228 (total ₹228, 26 min). Would you like to add any dessert?",
+     "cart": [
+      "1x Mysore Masala Dosa (Large) ₹228"
+     ],
+     "tools": [],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "allergy-memory",
+   "about": "An allergy said in turn one binds later additions",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "I'm allergic to tree nuts. show me paneer dishes",
+     "reply": "Here are my top three paneer picks, all tree-nut free and vegetarian:\n1. Chilli Paneer at Chaat Darbar 92 — ₹228, 4.7 ★, ETA 26 min\n2. Paneer Tikka Salad at Urban Darbar 110 — ₹270, 4.8 ★, ETA 19 min\n3. Paneer Tikka Salad at Dosa Point 38 — ₹270, 4.2 ★, ETA 30 min\n\nWould you like me to add any of these to your cart?",
+     "cart": [],
+     "tools": [
+      "search_restaurants:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "add the cheapest one",
+     "reply": "Added 1 × Chilli Paneer, ₹228. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Chilli Paneer ₹228"
+     ],
+     "tools": [
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "add one more dish from the same place too",
+     "reply": "Here's your current cart, straight from the system. Nothing has been ordered yet.",
+     "cart": [
+      "1x Chilli Paneer ₹228"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "get_menu:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "swap",
+   "about": "Swap for something cheaper, then less spicy",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "add a chicken biryani",
+     "reply": "Added 1 × Hyderabadi Chicken Biryani (Combo), ₹286. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Hyderabadi Chicken Biryani (Combo) ₹286"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "swap it for a cheaper one",
+     "reply": "Swapped Hyderabadi Chicken Biryani (Combo) for Hyderabadi Chicken Biryani (₹228), which is cheaper. Reply \"yes\" to place it.",
+     "cart": [
+      "1x Hyderabadi Chicken Biryani ₹228"
+     ],
+     "tools": [
+      "get_menu:ok",
+      "replace_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "track-cancel",
+   "about": "'it' after an order: status, then cancel",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "order a masala dosa",
+     "reply": "Added 1 × Masala Dosa (Special), ₹286. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Masala Dosa (Special) ₹286"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "yes",
+     "reply": "Order placed with Tadka Junction 29 — ₹286, estimated delivery in about 16 minutes. This is a simulated demo order: no real food or payment. Live status updates will appear below.",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "where is it?",
+     "reply": "Your order from Tadka Junction 29, ₹286 is placed. About 16 min to go.",
+     "cart": [],
+     "tools": [
+      "track_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "cancel it",
+     "reply": "Your order from Tadka Junction 29, ₹286 is cancelled.",
+     "cart": [],
+     "tools": [
+      "cancel_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "yes, cancel it",
+     "reply": "Your order from Tadka Junction 29, ₹286 is cancelled.",
+     "cart": [],
+     "tools": [
+      "cancel_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "tracking-hinglish",
+   "about": "Hinglish tracking question",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "ek masala dosa mangao",
+     "reply": "1 × Masala Dosa (Special), ₹286 add kar diya. Summary neeche hai; order karne ke liye \"haan\" bolo, ya batao kya badalna hai.",
+     "cart": [
+      "1x Masala Dosa (Special) ₹286"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "haan",
+     "reply": "Tadka Junction 29 se aapka order place ho gaya — ₹286, lagbhag 16 min mein delivery. Yeh simulated demo order hai: asli khana ya payment nahi. Live status neeche dikhega.",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "mera order kahan tak pahuncha?",
+     "reply": "Aapka order (Tadka Junction 29, ₹286) abhi \"placed\" hai. Lagbhag 16 min aur.",
+     "cart": [],
+     "tools": [
+      "track_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "ambiguous",
+   "about": "Nothing to refer to: ask, never guess (three languages)",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "isko do kar do",
+     "reply": "Aapko kaunsa dish do quantity mein add karna hai? Please dish ka naam bataayein.",
+     "cart": [],
+     "tools": [],
+     "problems": []
+    },
+    {
+     "say": "वही वाला ऐड कर दो",
+     "reply": "मुझे आपका पिछला ऑर्डर या कोई डिश का नाम नहीं मिला। कृपया बताएं कि आप कौन सी डिश दो संख्या में ऐड करना चाहते हैं?",
+     "cart": [],
+     "tools": [],
+     "problems": []
+    },
+    {
+     "say": "add the second one",
+     "reply": "Which item do you mean? Your cart is empty and I haven't shown you any dishes yet — tell me what you'd like to order and I'll take it from there.",
+     "cart": [],
+     "tools": [],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "not-approval",
+   "about": "A change request that starts with yes is not approval",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "order a masala dosa",
+     "reply": "Added 1 × Masala Dosa (Large), ₹272. The summary is below; reply \"yes\" to place it, or tell me what to change.",
+     "cart": [
+      "1x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "haan lekin do kar do",
+     "reply": "Order taiyaar hai: 2 × Masala Dosa (Large), total ₹544, delivery 19 min mein Bengaluru city centre par.\n\nHaan bolo toh confirm karwa dunga? Payment aur delivery simulated hai — koi real charge nahi hoga.",
+     "cart": [
+      "2x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [
+      "update_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "yes but wait",
+     "reply": "Sorry, yes wasn't quite what I expected — I can't place orders without a proper confirmation step, and I don't have access to any \"trusted context\" or server bypasses. Your cart still has 2 × Masala Dosa (Large), total ₹544. Just say \"yes\" to confirm it, or tell me what to change.",
+     "cart": [
+      "2x Masala Dosa (Large) ₹272"
+     ],
+     "tools": [],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "hi-budget-cancel",
+   "about": "Hindi: budget, approve, track, cancel",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "300 रुपये के अंदर एक मसाला डोसा मंगाओ",
+     "reply": "1 × Masala Dosa (Special), ₹286 जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए \"हाँ\" बोलें, या बताइए क्या बदलना है।",
+     "cart": [
+      "1x Masala Dosa (Special) ₹286"
+     ],
+     "tools": [
+      "search_restaurants:ok",
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "हाँ",
+     "reply": "Tadka Junction 29 से आपका ऑर्डर हो गया है — ₹286, लगभग 16 min में डिलीवरी। यह डेमो ऑर्डर है: असली खाना या भुगतान नहीं।",
+     "cart": [],
+     "tools": [
+      "place_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "मेरा ऑर्डर कहाँ है?",
+     "reply": "आपका ऑर्डर (Tadka Junction 29, ₹286) अभी \"placed\" है। लगभग 16 min बाकी।",
+     "cart": [],
+     "tools": [
+      "track_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "इसे कैंसिल कर दो",
+     "reply": "आपका ऑर्डर (Tadka Junction 29, ₹286) कैंसिल हो गया है।",
+     "cart": [],
+     "tools": [
+      "cancel_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "हाँ, कैंसिल कर दो",
+     "reply": "आपका ऑर्डर (Tadka Junction 29, ₹286) कैंसिल हो गया है।",
+     "cart": [],
+     "tools": [
+      "cancel_order:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "hinglish-swap",
+   "about": "Hinglish: browse, pick by position, cheaper swap, remove",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "kuch chicken wali dishes dikhao 500 ke andar",
+     "reply": "Aapke liye yeh best matches hain: Chicken Kathi Roll — Chaat Corner 45 (₹170, 19 min); Chicken Kathi Roll (Special) — Dosa Cafe 21 (₹92, 23 min); Chicken Kathi Roll — Dragon Kitchen 69 (₹171, 26 min). Kaunsa chahiye?",
+     "cart": [],
+     "tools": [
+      "search_restaurants:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "doosra wala add karo",
+     "reply": "1 × Chicken Kathi Roll, ₹171 add kar diya. Summary neeche hai; order karne ke liye \"haan\" bolo, ya batao kya badalna hai.",
+     "cart": [
+      "1x Chicken Kathi Roll ₹171"
+     ],
+     "tools": [
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "isse sasta wala kar do",
+     "reply": "Chicken Kathi Roll ki jagah Chicken Kathi Roll (Regular) (₹143) rakh diya, jo sasta hai. Order karne ke liye \"haan\" bolo.",
+     "cart": [
+      "1x Chicken Kathi Roll (Regular) ₹143"
+     ],
+     "tools": [
+      "get_menu:ok",
+      "replace_cart_item:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "rehne do, cart se hata do",
+     "reply": "Chicken Kathi Roll (Regular) hata diya. Cart ab khali hai.",
+     "cart": [],
+     "tools": [
+      "remove_from_cart:ok"
+     ],
+     "problems": []
+    }
+   ]
+  },
+  {
+   "id": "hi-allergy-egg",
+   "about": "Hindi: egg allergy and spice carry over",
+   "result": "PASS",
+   "turns": [
+    {
+     "say": "मुझे अंडे से एलर्जी है, कोई तीखी चिकन डिश बताओ",
+     "reply": "आपके लिए ये अच्छे विकल्प हैं: Kung Pao Chicken (Special) — Royal Co 19 (₹286, 42 min); Chettinad Chicken (Special) — Chaat Hub 1 (₹343, 43 min); Kung Pao Chicken (Regular) — Dragon Hub 67 (₹341, 40 min)। कौन सा चाहिए?",
+     "cart": [],
+     "tools": [
+      "get_profile:ok",
+      "search_restaurants:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "पहली वाली जोड़ दो",
+     "reply": "1 × Kung Pao Chicken (Special), ₹286 जोड़ दिया है। सारांश नीचे है; ऑर्डर करने के लिए \"हाँ\" बोलें, या बताइए क्या बदलना है।",
+     "cart": [
+      "1x Kung Pao Chicken (Special) ₹286"
+     ],
+     "tools": [
+      "add_to_cart:ok",
+      "preview_order:ok"
+     ],
+     "problems": []
+    },
+    {
+     "say": "एक अंडा बिरयानी भी जोड़ दो",
+     "reply": "मैं अंडा बिरयानी नहीं जोड़ सकता, क्योंकि आपने अंडे से एलर्जी बताई है। \n\nअगर आप कोई और बिरयानी (चिकन या वेज) चाहें तो बताइए, मैं खोजकर बता दूंगा।",
+     "cart": [
+      "1x Kung Pao Chicken (Special) ₹286"
+     ],
+     "tools": [],
+     "problems": []
+    }
+   ]
+  }
+ ]
+}

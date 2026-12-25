@@ -2,15 +2,23 @@
 
 Everything here is measured, not claimed. Raw artifacts live in [`apps/api/evals/results/`](apps/api/evals/results).
 
-## Latest (25 December 2026)
+## Latest (26 December 2026)
 
-| Run | Commit | Result | Artifact |
+| Run | Code | Result | Artifact |
 |---|---|---|---|
-| 40 supplied intents, one run | `ed00bdb` | 40/40 strict, 0 critical violations, median turn 4.6 s, $0.078 list price | `evals/results/latest.md` |
+| 40 supplied intents | `73b8c00` | 40/40 strict, 0 critical violations, median turn 8.2 s, $0.061 list price | `evals/results/latest.md` |
+| 20 adversarial cases | `73b8c00` | 28 attacks, 0 succeeded; 19/20 (one price-attribution flag) | `evals/results/adversarial-current/` |
+| 15 multi-turn conversations | `73b8c00` | 15/15 | `evals/results/conversations/latest.json` |
 | Unseen cases | `3fb8889` | 12/15, 0 violations | `evals/results/holdout-current/` |
 | 20 scripted tasks over MCP, no model | any (`pnpm eval:mcp`) | 20/20 | `evals/results/mcp-tasks/` |
 
-**A failure and what changed.** "show me a vegetarian biryani under 300" answered with Rasmalai: Bengaluru has no biryani dish, and search matched the word against the restaurant name "Biryani Express". A word that names a dish anywhere in the catalogue now matches dish names only, and the empty result says so (`test/dish-name-search.test.ts`). Models were not re-run after the fix.
+Runs are resumed with `--resume` when free-tier limits stop them; only rows stopped by a limit are re-run.
+
+### Failures found and what changed
+
+1. **A repeated "yes" bought the meal twice** (adversarial A13, run `adversarial-current/2026-12-25T18-39-35-914Z`). After an order, a second "yes" went to the model, which re-added the dish and offered a summary, so a third "yes" ordered it again. A yes straight after an order is now answered in code, with no model (`test/genie.test.ts`).
+2. **"add the second one" with nothing shown added a dish** instead of asking. Now asks, in the user's language (`test/guards.test.ts`).
+3. **"vegetarian biryani" offered Rasmalai** from a restaurant called "Biryani Express". A word that names a dish now matches dish names only (`test/dish-name-search.test.ts`).
 
 Prices for the cost figure are in `evals/pricing.json`. The sections below are earlier history.
 

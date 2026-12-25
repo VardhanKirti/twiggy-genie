@@ -25,7 +25,7 @@ describe("approval gate", () => {
 });
 
 describe("reference clarification", () => {
-  it.each(["make it two", "Make it 2", "add one more", "swap it", "the same", "that one", "two"])("%j with no referent → ask", (t) =>
+  it.each(["make it two", "Make it 2", "add one more", "swap it", "the same", "that one", "two", "add the second one", "the first one please", "add that"])("%j with no referent → ask", (t) =>
     expect(needsReferenceClarification(t, 0, newState())).toBe(true));
   it("with a cart or focused dish → no clarification needed", () => {
     expect(needsReferenceClarification("make it two", 1, newState())).toBe(false);

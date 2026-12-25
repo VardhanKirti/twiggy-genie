@@ -44,6 +44,8 @@ const REFERENTIAL: RegExp[] = [
   /^(add|get|order) (one|another|1|two|2) more$/,
   /^(swap|replace|remove|delete|cancel) (it|that|this|them|those)$/,
   /^(the )?same( again| one)?$/,
+  /^(please )?((add|get|order|take) )?(me )?(the )?(first|second|third|fourth|fifth|last|1st|2nd|3rd) (one|option|dish)( please)?$/,
+  /^(add|get|order) (it|that|this|them|those)$/,
   /^(that|this) one$/,
   /^(two|three|four|five|2|3|4|5)( of (them|those|it|that))?$/,
   /^(make|keep) (it|that) (less|more|extra) \w+$/,
@@ -55,7 +57,7 @@ const REFERENTIAL: RegExp[] = [
  * or the user was just shown specific dishes.
  */
 export function needsReferenceClarification(text: string, cartItemCount: number, state: GenieState): boolean {
-  if (cartItemCount > 0 || state.focusDishIds.length > 0 || state.pending) return false;
+  if (cartItemCount > 0 || state.focusDishIds.length > 0 || state.pending || state.choices || state.offer || state.swap) return false;
   const t = norm(text);
   return REFERENTIAL.some((re) => re.test(t));
 }

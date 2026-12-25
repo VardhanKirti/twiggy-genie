@@ -348,7 +348,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       // ============ deterministic ambiguity guard ============
       if (needsReferenceClarification(userText, cartNow.items.length, state)) {
         route = "clarify"; sink({ type: "route", route, constraints: state.constraints });
-        say("Which item do you mean? Your cart is empty and I haven't shown you any dishes yet — tell me what you'd like to order and I'll take it from there."); return await finish();
+        say(inUserLanguage(userText, "Which item do you mean? Your cart is empty and I haven't shown you any dishes yet — tell me what you'd like to order and I'll take it from there.", "Kaunsa item? Cart khali hai aur maine abhi koi dish nahi dikhayi. Kya khana hai, batao.", "कौन सा आइटम? कार्ट खाली है और मैंने अभी कोई डिश नहीं दिखाई। क्या खाना है, बताइए।")); return await finish();
       }
 
       // ============ deterministic gate: a named restaurant that does not deliver here ============

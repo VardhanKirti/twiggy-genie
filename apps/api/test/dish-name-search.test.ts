@@ -28,3 +28,10 @@ describe("a dish word means the dish", () => {
     expect(dishes.length).toBeGreaterThan(0);
   });
 });
+
+describe("query words match whole word starts", () => {
+  it("\"tea\" never matches steamed dishes", async () => {
+    const { dishes } = await names("tea", {}, "Chennai");
+    for (const d of dishes) expect(d).not.toMatch(/steam/i);
+  });
+});

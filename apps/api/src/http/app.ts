@@ -170,9 +170,19 @@ export async function buildApp(o: AppOptions) {
     await setSession(reply, uid);
     return reply.status(201).send({ user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) });
   });
+  const failedLogins = new Map<string, { n: number; until: number }>();
   app.post("/api/auth/login", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
     const b = z.object({ email: z.string().email(), password: z.string().min(1).max(128) }).strict().parse(req.body);
-    const uid = await login(ctx, b.email, b.password);
+    // The address limit above can be dodged by faking X-Forwarded-For, so failed guesses are also counted per account.
+    const key = b.email.toLowerCase(), now = ctx.now().getTime(), seen = failedLogins.get(key);
+    const failed = seen && seen.until > now ? seen : { n: 0, until: now + 15 * 60_000 };
+    if (failed.n >= 10) throw new AppError("RATE_LIMITED", "Too many failed sign-ins for this account. Try again in a few minutes.", {}, 429);
+    const uid = await login(ctx, b.email, b.password).catch((e) => {
+      if (failedLogins.size >= 10_000) failedLogins.delete(failedLogins.keys().next().value!);
+      failedLogins.set(key, { ...failed, n: failed.n + 1 });
+      throw e;
+    });
+    failedLogins.delete(key);
     await setSession(reply, uid);
     return { user_id: uid, profile: publicProfile(await getProfile(ctx.db, uid)) };
   });

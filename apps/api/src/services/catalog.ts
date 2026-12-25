@@ -117,7 +117,10 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
   const sortBy: SortBy = p.sort_by ?? tokens(p.query ?? "").map((t) => SORT_WORDS[t]).find((s) => s && s !== "best") ?? "best";
 
-  const nameHas = (d: { name: string }) => qTokens.every((t) => d.name.toLowerCase().includes(t));
+  // A query word matches the START of a word: "tea" is not in "steamed", "egg" is not in "veggie".
+  const wordStarts = qTokens.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu"));
+  const hasAll = (text: string) => wordStarts.every((re) => re.test(text));
+  const nameHas = (d: { name: string }) => hasAll(d.name);
   // Words that name a dish anywhere in the catalogue ("biryani") must match the DISH: a restaurant called
   // "Biryani Express" does not make its rasmalai a biryani, even in a city with no biryani at all.
   const catalogueNames = qTokens.length ? await db.selectDistinct({ name: dishes.name }).from(dishes) : [];
@@ -133,8 +136,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
       if (p.restaurant_id && r.id !== p.restaurant_id) continue;
       if (p.cuisine && singular(r.cuisine) !== singular(p.cuisine)) continue;
       if (qTokens.length) {
-        const hay = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
-        if (!qTokens.every((t) => hay.includes(t))) continue;
+        if (!hasAll(`${d.name} ${r.name} ${r.cuisine}`)) continue;
         if (isDishName && !nameHas(d)) continue;
       }
       const violations = evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r));
@@ -180,7 +182,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   // A dish called what was asked beats one that merely comes from a restaurant or cuisine of that name.
   let note: string | undefined;
   if (qTokens.length) {
-    const named = hits.filter((h) => qTokens.every((t) => h.d.name.toLowerCase().includes(t)));
+    const named = hits.filter((h) => nameHas(h.d));
     if (named.length) hits = named;
     else if (hits.length) note = `No dish you can order is named "${qTokens.join(" ")}". These match the restaurant or cuisine name instead; do not present them as that dish.`;
     else note = `${isDishName ? "No dish you can order is named" : "Nothing you can order matches"} "${qTokens.join(" ")}" with these limits. Try fewer words, or leave query out and use the filters.`;

@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-MCP-powered, agentic food ordering for Indian cities. **Status: commerce, MCP, web and agent implemented and deployed on free hosting (see Live deployment below).** — see `REQUIREMENTS.md` §G for the evidence-based ledger. All delivery and payment behaviour is **simulated**.
+MCP-powered, agentic food ordering for Indian cities. **Status: commerce, MCP, web and agent implemented and deployed on free hosting (see Live deployment below).** The evidence ledger is `REQUIREMENTS.md` §G. All delivery and payment behaviour is **simulated**.
 
 ## Live deployment
 

@@ -1,5 +1,5 @@
 import { eq, inArray, and, isNull, ne } from "drizzle-orm";
-import { estimateEta, evaluateCart, stricterDiet, type RequestConstraints, type CartLineInput, type Violation } from "@twiggy/core";
+import { estimateEta, evaluateCart, stricterDiet, type Diet, type RequestConstraints, type CartLineInput, type Violation } from "@twiggy/core";
 import type { Db } from "../db/client.js";
 import { cartItems, carts, confirmations, dishes, groupItems, groupOrders, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
@@ -69,11 +69,27 @@ export async function viewCart(db: Db | Tx, userId: string) {
     total_inr: ev.totalPaise / 100,
     total_paise: ev.totalPaise,
     request_budget_inr: cart?.maxTotalPaise ? cart.maxTotalPaise / 100 : null,
+    // Limits stated for this order (by an assistant or Genie), so the person can see them and clear them.
+    request_limits: {
+      diet: cart?.requestSafety.diet && stricterDiet(profile.diet as Diet, cart.requestSafety.diet) !== profile.diet ? cart.requestSafety.diet : null,
+      exclude_allergens: [...(cart?.requestSafety.extraAllergens ?? [])],
+    },
     eta,
     issues: ev.violations,
     requires_acknowledgement: ev.requiredAcks,
     delivery_city: profile.city,
   };
+}
+
+/** A limit stated in a call that was then refused still stands: the next call must not slip past it by leaving it out. */
+export async function rememberRequest(ctx: Ctx, userId: string, opts: CartRequest) {
+  await ctx.db.transaction(async (tx) => {
+    const cart = await ensureCart(tx, userId);
+    await tx.update(carts).set({
+      requestSafety: tightenRequest(cart.requestSafety, opts),
+      maxTotalPaise: hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal),
+    }).where(eq(carts.id, cart.id));
+  });
 }
 
 /** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
@@ -84,11 +100,15 @@ export function tightenRequest(previous: RequestConstraints, next: RequestConstr
   };
 }
 
-export function hardCap(existing: number | null, requested?: number) {
+/** `replaceMaxTotal` is the one way to raise a per-order budget: the user said a new number. Safety constraints have no such switch. */
+export type CartRequest = RequestConstraints & { replaceMaxTotal?: boolean | undefined };
+
+export function hardCap(existing: number | null, requested?: number, replace = false) {
+  if (replace && requested !== undefined) return requested;
   return existing === null ? requested ?? null : Math.min(existing, requested ?? existing);
 }
 
-export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: RequestConstraints = {}) {
+export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: CartRequest = {}) {
   try {
     await ctx.db.transaction(async (tx) => {
       const profile = await lockedProfile(tx, userId);
@@ -116,7 +136,7 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Req
         case "clear": current.clear(); break;
       }
 
-      const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise) ?? undefined;
+      const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal) ?? undefined;
       const safety = tightenRequest(cart.requestSafety, opts);
       if (op.kind !== "remove" && op.kind !== "clear" && current.size) {
         const ds = await tx.select().from(dishes).where(inArray(dishes.id, [...current.keys()]));
@@ -133,7 +153,8 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Req
       const restaurantId = first ? (await tx.select({ r: dishes.restaurantId }).from(dishes).where(eq(dishes.id, first)).limit(1))[0]!.r : null;
       await tx.update(carts).set({
         restaurantId, version: cart.version + 1, updatedAt: ctx.now(),
-        groupId: null, requestSafety: current.size ? safety : {}, maxTotalPaise: current.size ? (cap ?? null) : null,
+        // Removing the last dish does not withdraw what the user asked for; only emptying the cart on purpose (or ordering) does.
+        groupId: null, requestSafety: op.kind === "clear" ? {} : safety, maxTotalPaise: op.kind === "clear" ? null : (cap ?? null),
       }).where(eq(carts.id, cart.id));
       // Changing the cart after "Checkout for everyone" backs out of it. If friends have dishes in it, the shared cart opens again
       // instead of vanishing and leaving them stuck.
@@ -149,7 +170,16 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Req
       const target = op.kind === "add" ? op.dishId : op.newDishId;
       const [cart] = await ctx.db.select().from(carts).where(eq(carts.userId, userId));
       const request = tightenRequest(cart?.requestSafety ?? {}, opts);
-      throw new AppError(e.code, e.message, { ...e.details, rejected_dish_id: target, safe_alternatives: await suggestAlternatives(ctx.db, userId, target, 3, request) });
+      // Only suggest what would actually go in: the same restaurant as what stays in the cart, at a price the budget still covers.
+      const oldId = op.kind === "replace" ? op.oldDishId : null;
+      const lines = cart ? await loadLines(ctx.db, cart.id) : [];
+      const kept = lines.filter((l) => l.dish.id !== oldId);
+      const qty = op.kind === "add" ? Math.max(1, op.qty) : lines.find((l) => l.dish.id === oldId)?.quantity ?? 1;
+      const cap = hardCap(cart?.maxTotalPaise ?? null, opts.maxTotalPaise, opts.replaceMaxTotal);
+      const spent = kept.reduce((n, l) => n + l.dish.pricePaise * l.quantity, 0);
+      throw new AppError(e.code, e.message, { ...e.details, rejected_dish_id: target, safe_alternatives: await suggestAlternatives(ctx.db, userId, target, 3, request, {
+        ...(cap === null ? {} : { maxPricePaise: Math.floor((cap - spent) / qty) }), ...(kept[0] ? { restaurantId: kept[0].restaurant.id } : {}),
+      }) });
     }
     throw e;
   }

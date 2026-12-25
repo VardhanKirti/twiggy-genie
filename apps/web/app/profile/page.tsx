@@ -1,6 +1,6 @@
 "use client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { History, Lock, LogOut, RotateCcw, Sparkles } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { History, Lock, LogOut, Plug, RotateCcw, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
@@ -48,6 +48,24 @@ function SafetyForm({ profile, onSaved }: { profile: Profile; onSaved: () => voi
   );
 }
 
+interface Connection { id: string; app: string; returns_to: string; connected_at: string }
+
+function ConnectedApps() {
+  const qc = useQueryClient(); const key = ["connections"];
+  const q = useQuery({ queryKey: key, queryFn: () => api.get<{ connections: Connection[] }>("/api/oauth/connections") });
+  const drop = useMutation({ mutationFn: (id: string) => api.del(`/api/oauth/connections/${encodeURIComponent(id)}`), onSuccess: () => qc.invalidateQueries({ queryKey: key }) });
+  return (
+    <section className="space-y-3 rounded-card border border-line bg-paper p-6 shadow-card" aria-labelledby="apps-h">
+      <div><h2 id="apps-h" className="flex items-center gap-2 text-xl font-bold"><Plug className="size-5 text-leaf" aria-hidden />Connected apps</h2><p className="text-sm text-muted">Assistants you allowed to order for you. Disconnecting stops them at once.</p></div>
+      {drop.isError && <Notice tone="error" title="Couldn't disconnect">{(drop.error as Error).message}</Notice>}
+      {!q.data ? <Skeleton className="h-12" /> : q.data.connections.length === 0 ? <p className="text-sm text-muted">No apps are connected.</p>
+        : <ul className="divide-y divide-line">{q.data.connections.map((c) => (
+            <li key={c.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span><span className="font-semibold">{c.app}</span> <span className="text-muted">· {c.returns_to} · since {new Date(c.connected_at).toLocaleDateString()}</span></span>
+              <Button variant="secondary" loading={drop.isPending && drop.variables === c.id} onClick={() => drop.mutate(c.id)}>Disconnect</Button></li>))}</ul>}
+    </section>
+  );
+}
+
 function PreferencesCard({ prefs }: { prefs: Preferences }) {
   const qc = useQueryClient();
   const upd = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<Preferences>("/api/preferences", b), onSuccess: (d) => qc.setQueryData(qk.prefs, d) });
@@ -92,6 +110,7 @@ export default function ProfilePage() {
       {savedAt && <div role="status"><Notice tone="ok" title="Saved">Your menus, Constraint Passport and cart checks now use these rules.</Notice></div>}
       <SafetyForm key={JSON.stringify(me.data.profile)} profile={me.data.profile} onSaved={() => { setSavedAt(Date.now()); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       {prefs.data ? <PreferencesCard prefs={prefs.data} /> : <Skeleton className="h-[34rem]" />}
+      <ConnectedApps />
       <Button variant="secondary" className="w-full sm:hidden" onClick={async () => { await api.post("/api/auth/logout"); qc.clear(); router.push("/"); router.refresh(); }}><LogOut className="size-4" aria-hidden />Log out</Button>
       <p className="text-center text-sm text-muted"><Link href="/orders" className="inline-flex min-h-11 items-center gap-1 font-semibold text-leaf hover:underline"><History className="size-4" aria-hidden />View order history</Link></p>
     </div>

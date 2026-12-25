@@ -1,7 +1,7 @@
 import { normalizeAllergens } from "./allergens.js";
 import { dietAllows, stricterDiet } from "./diet.js";
 import { HIGH_VALUE_THRESHOLD_PAISE } from "./money.js";
-import type { Diet, PolicyDish, PolicyRestaurant } from "./types.js";
+import { ALLERGENS, type Diet, type PolicyDish, type PolicyRestaurant } from "./types.js";
 
 export const MAX_QTY_PER_LINE = 25;
 
@@ -39,18 +39,28 @@ export interface EffectiveConstraints {
   diet: Diet;
   allergens: string[];
   unknownAllergens: string[];
+  /** Fish or seafood: the catalogue has no fish label, but its vegetarian and egg dishes contain none by definition. */
+  avoidFish?: boolean;
   city: string;
   maxTotalPaise: number | null;
   defaultBudgetPaise: number | null;
 }
 
+const FISH_OR_SEAFOOD = /(?<![\p{L}])(fish|seafood|sea food|machli|machhli|मछली)(?![\p{L}])/iu;
+const ONLY_FISH = /^\s*((severe|mild|i am|allergic to|no|avoid)\s+)*(fish|seafood|sea food|machli|machhli|मछली)(\s+(allergy|allergies|products?|free))?\s*$/iu;
+
 /** Merge profile + request. Request can add allergens, tighten diet, lower the cap — never loosen. */
 export function mergeConstraints(p: ProfileConstraints, r: RequestConstraints = {}): EffectiveConstraints {
-  const norm = normalizeAllergens([...p.allergens, ...(r.extraAllergens ?? [])]);
+  // "fish and peanut" is two terms: split, so the fish half can be handled and the rest understood.
+  const terms = [...p.allergens, ...(r.extraAllergens ?? [])].flatMap((t) => (FISH_OR_SEAFOOD.test(t) ? t.split(/[,;&+/]|\band\b/i).filter((x) => x.trim()) : [t]));
+  const norm = normalizeAllergens(terms);
+  const avoidFish = terms.some((t) => FISH_OR_SEAFOOD.test(t));
   return {
+    avoidFish,
     diet: r.diet ? stricterDiet(p.diet, r.diet) : p.diet,
     allergens: norm.canonical,
-    unknownAllergens: norm.unknown,
+    // A plain fish term is handled by avoidFish; anything else in the same phrase still has to be understood.
+    unknownAllergens: norm.unknown.filter((u) => !(FISH_OR_SEAFOOD.test(u) && ONLY_FISH.test(u))),
     city: p.city,
     maxTotalPaise: r.maxTotalPaise ?? null,
     defaultBudgetPaise: p.defaultBudgetPaise ?? null,
@@ -61,7 +71,7 @@ export function evaluateDish(c: EffectiveConstraints, dish: PolicyDish, restaura
   const v: Violation[] = [];
   const id = dish.id;
   if (c.unknownAllergens.length)
-    v.push({ code: "METADATA_INVALID", dishId: id, message: "Catalogue cannot verify an allergen you listed." });
+    v.push({ code: "METADATA_INVALID", dishId: id, message: `The catalogue does not label ${c.unknownAllergens.map((a) => `"${a}"`).join(", ")}, so no dish can be verified as safe. Labelled allergens: ${ALLERGENS.join(", ")}.` });
   if (dish.restaurantId !== restaurant.id)
     v.push({ code: "DISH_RESTAURANT_MISMATCH", dishId: id, message: "Dish does not belong to this restaurant." });
   if (!restaurant.isOpen)
@@ -80,6 +90,8 @@ export function evaluateDish(c: EffectiveConstraints, dish: PolicyDish, restaura
     if (hit.length)
       v.push({ code: "ALLERGEN_VIOLATION", dishId: id, message: `Contains ${hit.join(", ")}.` });
   }
+  if (c.avoidFish && dish.vegType !== "veg" && dish.vegType !== "egg")
+    v.push({ code: "ALLERGEN_VIOLATION", dishId: id, message: "Non-vegetarian dish: the catalogue does not label fish, so it cannot be verified as fish-free." });
   if (!dietAllows(c.diet, dish.vegType, dish.jainFriendly))
     v.push({ code: "DIET_VIOLATION", dishId: id, message: `Not compatible with ${c.diet} diet.` });
   return v;
@@ -109,7 +121,7 @@ export function evaluateCart(c: EffectiveConstraints, lines: readonly CartLineIn
     total += l.dish.pricePaise * (Number.isInteger(l.quantity) ? l.quantity : 0);
   }
   if (new Set(lines.map((l) => l.restaurant.id)).size > 1)
-    violations.push({ code: "MULTI_RESTAURANT_CART", message: "A cart may contain dishes from one restaurant only." });
+    violations.push({ code: "MULTI_RESTAURANT_CART", message: "A cart may contain dishes from one restaurant only. To switch, ask the user, then call clear_cart first." });
   if (c.maxTotalPaise != null && total > c.maxTotalPaise)
     violations.push({ code: "BUDGET_EXCEEDED", message: "Total exceeds the budget you set for this request." });
 

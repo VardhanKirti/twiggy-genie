@@ -1,13 +1,13 @@
 import { markOrdersActive } from "../lib/activity.js";
 import { and, eq, isNull } from "drizzle-orm";
-import { estimateEta, evaluateCart, normalizeAllergens, type RequestConstraints, type AckKind } from "@twiggy/core";
+import { estimateEta, evaluateCart, type RequestConstraints, type AckKind } from "@twiggy/core";
 import type { Db } from "../db/client.js";
 import { cartItems, carts, confirmations, groupOrders, orderEvents, orderItems, orders } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { STAGE_SECONDS } from "../lib/lifecycle.js";
 import { canonicalJson, newId, randomToken, sha256 } from "../lib/ids.js";
-import { ensureCart, hardCap, tightenRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
+import { ensureCart, hardCap, tightenRequest, type CartRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
 import { assertShareIncluded, validateGroupCheckout } from "./groups.js";
 import { constraintsFor, lockedProfile, type ProfileRow } from "./profile.js";
 
@@ -27,11 +27,11 @@ function snapshotHash(userId: string, cartId: string, version: number, lines: Lo
   }));
 }
 
-export async function previewOrder(ctx: Ctx, userId: string, opts: RequestConstraints = {}) {
+export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest = {}) {
   const result = await ctx.db.transaction(async (tx) => {
     const profile = await lockedProfile(tx, userId);
     const cart = await ensureCart(tx, userId);
-    const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise);
+    const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal);
     const lines = await loadLines(tx, cart.id);
     if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
     else await assertShareIncluded(tx, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
@@ -59,7 +59,6 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: RequestConstr
   const { profile, lines, ev, cons } = result;
   const r = lines[0]!.restaurant;
   const eta = estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: r.lat, lng: r.lng }, { lat: profile.lat, lng: profile.lng });
-  const norm = normalizeAllergens(profile.allergens);
   return {
     confirmation_id: result.id,
     expires_at: result.expiresAt.toISOString(),
@@ -76,7 +75,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: RequestConstr
     delivery: { address: profile.addressLine, city: profile.city },
     safety_receipt: {
       diet: { required: cons.diet, pass: true },
-      allergens: { avoiding: cons.allergens, unrecognised: norm.unknown, pass: true },
+      allergens: { avoiding: cons.allergens, unrecognised: cons.unknownAllergens, ...(cons.avoidFish ? { note: "Fish avoided by serving only vegetarian or egg dishes." } : {}), pass: true },
       restaurant_open: { pass: true },
       price_verified: { pass: true, source: "live catalogue" },
       budget: {
@@ -101,7 +100,7 @@ export interface PlaceInput {
 }
 
 export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
-  const orderId = await ctx.db.transaction(async (tx) => {
+  const outcome = await ctx.db.transaction(async (tx): Promise<string | { refusal: AppError }> => {
     const profile = await lockedProfile(tx, userId);
     // Unknown id and another user's id are indistinguishable by design (no existence oracle).
     const [found] = await tx.select().from(confirmations)
@@ -140,9 +139,22 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
 
     const missing: AckKind[] = ev.requiredAcks.filter((a) =>
       (a === "high_value" && !input.acknowledgeHighValue) || (a === "default_budget" && !input.acknowledgeDefaultBudget));
-    if (missing.length)
-      throw new AppError("ACKNOWLEDGEMENT_REQUIRED", `Explicit user acknowledgement required: ${missing.join(", ")}.`,
-        { required: missing, total_inr: ev.totalPaise / 100 });
+    // The first attempt on an order that needs extra approval is ALWAYS refused, even with the flags already set: a caller
+    // cannot approve in advance. Returned, not thrown, so the refusal is committed.
+    // A connected assistant cannot approve on the person's behalf: the flags are ignored until the person taps Approve.
+    if (ev.requiredAcks.length && ctx.approvalUrl && !conf.humanApprovedAt) {
+      await tx.update(confirmations).set({ ackRefusedAt: conf.ackRefusedAt ?? ctx.now() }).where(eq(confirmations.idHash, conf.idHash));
+      return { refusal: new AppError("ACKNOWLEDGEMENT_REQUIRED",
+        `This order needs the user's own approval (${ev.requiredAcks.join(", ")}). Ask them to open ${ctx.approvalUrl} and tap Approve, then call place_order again with the same confirmation_id.`,
+        { required: ev.requiredAcks, total_inr: ev.totalPaise / 100, approval_url: ctx.approvalUrl }) };
+    }
+    if (ev.requiredAcks.length && !conf.humanApprovedAt && (missing.length || !conf.ackRefusedAt)) {
+      await tx.update(confirmations).set({ ackRefusedAt: conf.ackRefusedAt ?? ctx.now() }).where(eq(confirmations.idHash, conf.idHash));
+      const required = missing.length ? missing : ev.requiredAcks;
+      return { refusal: new AppError("ACKNOWLEDGEMENT_REQUIRED",
+        `Explicit user acknowledgement required: ${required.join(", ")}. Ask the user now, then call place_order again with the same confirmation_id and the matching acknowledge_* flags.`,
+        { required, total_inr: ev.totalPaise / 100 }) };
+    }
 
     // Atomic single-use consumption (guarded UPDATE) + order creation in the SAME transaction.
     const consumed = await tx.update(confirmations).set({ consumedAt: ctx.now() })
@@ -171,8 +183,9 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
     await tx.update(carts).set({ restaurantId: null, groupId: null, requestSafety: {}, maxTotalPaise: null, version: cart.version + 1, updatedAt: now }).where(eq(carts.id, cart.id));
     return id;
   });
+  if (typeof outcome !== "string") throw outcome.refusal;
   markOrdersActive(); // the order exists and has a future transition: wake the simulator worker
   const { getOrder } = await import("./orders.js");
-  return getOrder(ctx, userId, orderId);
+  return getOrder(ctx, userId, outcome);
 }
 export type { Tx };

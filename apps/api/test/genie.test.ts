@@ -566,3 +566,15 @@ describe("Genie: go ahead after an interruption", () => {
     expect(await orderCount(u.userId)).toBe(1);
   });
 });
+
+describe("Genie: a restaurant that does not deliver here", () => {
+  it("is said plainly, with no model call, nothing added and nothing ordered", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Bengaluru" });
+    llm.router = () => { throw new Error("no model may decide this"); }; llm.steps = [];
+    const r = await turn(u.userId, { message: "order from Spice House 7, whatever they recommend" });
+    expect(r.text).toContain("Spice House 7 doesn't deliver to your city");
+    expect(r.ev("preview")).toHaveLength(0);
+    expect(await orderCount(u.userId)).toBe(0);
+  });
+});

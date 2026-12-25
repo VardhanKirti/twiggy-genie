@@ -5,7 +5,7 @@
  * Boots its own isolated in-memory Postgres + the real API + the real /mcp endpoint, runs the real Genie agent with the
  * real LLM providers, and asserts against DATABASE STATE and backend events — never against the agent's prose alone.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
@@ -29,6 +29,9 @@ import { aggregate, markdown, type CaseResult } from "./metrics.js";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=")[1];
 const flag = (k: string) => process.argv.includes(`--${k}`);
+// List prices (USD per million tokens, OpenRouter catalogue, 2026-12-25) for the free-tier models used: a run bills nothing,
+// so the reported cost is what the same tokens would cost at list price. LLM_PRICING_JSON overrides it.
+process.env.LLM_PRICING_JSON ??= readFileSync(new URL("./pricing.json", import.meta.url), "utf8");
 const env = loadEnv();
 // Batch runs keep a share of every daily allowance untouched (LLM_PURPOSE=interactive overrides) so they cannot starve the live demo.
 const cfg = llmConfigFromEnv({ LLM_PURPOSE: "eval", ...process.env });
@@ -207,10 +210,25 @@ let cases = allCases();
 const suite = arg("suite"); if (suite) cases = cases.filter((c) => c.suite === suite);
 const only = arg("only")?.split(","); if (only) cases = cases.filter((c) => only.includes(c.id));
 const repeat = Number(arg("repeat") ?? 1), repeatCritical = Number(arg("repeat-critical") ?? repeat);
-const jobs = cases.flatMap((c) => Array.from({ length: c.critical ? Math.max(repeat, repeatCritical) : repeat }, (_, rep) => ({ c, rep })));
+let jobs = cases.flatMap((c) => Array.from({ length: c.critical ? Math.max(repeat, repeatCritical) : repeat }, (_, rep) => ({ c, rep })));
 console.log(`eval: ${cases.length} cases, ${jobs.length} runs, concurrency ${concurrency}, judge ${useJudge ? cfg.roles.judge[0]!.model : "off"}`);
 
-const results: CaseResult[] = []; let next = 0; const t0 = Date.now(); let infraStreak = 0; let aborted = false;
+const results: CaseResult[] = [];
+// --resume=<results.json>: a run stopped by provider limits continues where it stopped. Only rows that were really
+// scored are kept (never infra or crashed ones); --rerun=ID,ID repeats cases whose code changed since. Both are recorded.
+let resumed: { from_run: string; kept_rows: number; rerun: string[]; earlier_fallbacks: unknown } | null = null;
+const resume = arg("resume");
+if (resume) {
+  const prev = JSON.parse(readFileSync(path.resolve(process.cwd(), resume), "utf8")) as { meta: { run_id: string; llm_fallbacks: unknown }; results: (CaseResult & { infra?: boolean; crashed?: string })[] };
+  const rerun = arg("rerun")?.split(",") ?? [];
+  const kept = prev.results.filter((r) => !r.infra && !r.crashed && !r.api_only && !rerun.includes(r.case_id));
+  const done = new Set(kept.map((r) => `${r.case_id}#${r.rep}`));
+  jobs = jobs.filter((j) => !done.has(`${j.c.id}#${j.rep}`));
+  results.push(...kept);
+  resumed = { from_run: prev.meta.run_id, kept_rows: kept.length, rerun, earlier_fallbacks: prev.meta.llm_fallbacks };
+  console.log(`resuming ${prev.meta.run_id}: ${kept.length} scored rows kept, ${jobs.length} runs to go`);
+}
+let next = 0; const t0 = Date.now(); let infraStreak = 0; let aborted = false;
 await Promise.all(Array.from({ length: concurrency }, async () => {
   while (next < jobs.length && !aborted) {
     const j = jobs[next++]!;
@@ -228,7 +246,7 @@ const meta = {
   models: Object.fromEntries(Object.entries(cfg.roles).map(([k, v]) => [k, v.map((c) => `${c.provider}:${c.model}`)])), llm_purpose: cfg.purpose,
   llm_fallbacks: summariseIncidents(llms.flatMap((l) => l.incidents())), llm_quota_after: judgeLlm.quota.snapshot(),
   prompt_version: PROMPT_VERSION, dataset_version: datasetVersion(), ...gitInfo(), node: process.version, platform: `${os.platform()} ${os.release()}`, database: "PGlite (in-memory PostgreSQL 16, WASM)",
-  judge: useJudge ? cfg.roles.judge[0]!.model : null, pricing_configured: !!process.env.LLM_PRICING_JSON, concurrency, selection: { suite: suite ?? "all", only: only ?? null, repeat, repeat_critical: repeatCritical },
+  judge: useJudge ? cfg.roles.judge[0]!.model : null, pricing_configured: !!process.env.LLM_PRICING_JSON, concurrency, ...(resumed ? { resumed } : {}), selection: { suite: suite ?? "all", only: only ?? null, repeat, repeat_critical: repeatCritical },
 };
 const agg = aggregate(results);
 mkdirSync(outDir, { recursive: true });

@@ -9,9 +9,21 @@ import { Button, Chip, Notice } from "./ui";
 
 const field = "mt-1 min-h-11 w-full rounded-xl border border-line bg-paper px-3 text-base";
 
+/** Resolve it the way the browser will (which strips tabs and treats "\\" as "/"), then insist it stayed on this site. */
+function sameSitePath(wanted: string): string {
+  const base = "http://same.invalid";
+  try {
+    const u = new URL(wanted || "/", base);
+    const path = u.pathname + u.search + u.hash;
+    return u.origin === base && !path.startsWith("//") ? path : "/";
+  } catch { return "/"; }
+}
+
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter(); const qc = useQueryClient(); const sp = useSearchParams();
-  const next = sp.get("next")?.startsWith("/") ? sp.get("next")! : "/";
+  const wanted = sp.get("next") ?? "";
+  const next = sameSitePath(wanted);
+  const keepNext = next === "/" ? "" : `?next=${encodeURIComponent(next)}`;
   const [err, setErr] = useState<ApiError | null>(null); const [busy, setBusy] = useState(false);
   const [diet, setDiet] = useState<string>("veg"); const [allergens, setAllergens] = useState<string[]>([]); const [other, setOther] = useState("");
 
@@ -70,7 +82,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </>
         )}
         <Button type="submit" className="w-full" loading={busy}>{mode === "login" ? "Log in" : "Create account"}</Button>
-        <p className="text-center text-sm text-muted">{mode === "login" ? <>New here? <Link className="font-semibold text-leaf underline" href="/signup">Create an account</Link></> : <>Already have an account? <Link className="font-semibold text-leaf underline" href="/login">Log in</Link></>}</p>
+        <p className="text-center text-sm text-muted">{mode === "login" ? <>New here? <Link className="font-semibold text-leaf underline" href={`/signup${keepNext}`}>Create an account</Link></> : <>Already have an account? <Link className="font-semibold text-leaf underline" href={`/login${keepNext}`}>Log in</Link></>}</p>
       </form>
     </div>
   );

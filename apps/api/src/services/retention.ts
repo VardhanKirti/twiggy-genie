@@ -1,5 +1,5 @@
-import { lt } from "drizzle-orm";
-import { auditEvents, users } from "../db/schema.js";
+import { and, isNull, lt, notExists, eq } from "drizzle-orm";
+import { auditEvents, oauthClients, oauthGrants, users } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 
 /**
@@ -14,6 +14,13 @@ export async function purgeExpiredVisitorData(ctx: Ctx, days: number): Promise<{
   if (!Number.isFinite(days) || days <= 0) return { users: 0, audit_events: 0 };
   const cutoff = new Date(ctx.now().getTime() - days * 86_400_000);
   const removedUsers = await ctx.db.delete(users).where(lt(users.createdAt, cutoff)).returning({ id: users.id });
+  // Open registration must not fill the database, but an app somebody is connected through must never be dropped:
+  // first forget abandoned sign-ins, then only old apps that no user's grant refers to.
+  await ctx.db.delete(oauthGrants).where(and(isNull(oauthGrants.userId), lt(oauthGrants.expiresAt, ctx.now())));
+  await ctx.db.delete(oauthClients).where(and(
+    lt(oauthClients.createdAt, new Date(ctx.now().getTime() - Math.max(days, 90) * 86_400_000)),
+    notExists(ctx.db.select({ id: oauthGrants.id }).from(oauthGrants).where(eq(oauthGrants.clientId, oauthClients.id))),
+  ));
   const removedAudit = await ctx.db.delete(auditEvents).where(lt(auditEvents.at, cutoff)).returning({ id: auditEvents.id });
   return { users: removedUsers.length, audit_events: removedAudit.length };
 }

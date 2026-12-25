@@ -1,0 +1,1 @@
+ALTER TABLE "confirmations" ADD COLUMN "ack_refused_at" timestamp with time zone;

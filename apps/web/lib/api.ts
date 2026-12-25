@@ -8,7 +8,8 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = { Accept: "application/json", ...(init.headers as Record<string, string> | undefined) };
-  if (method !== "GET") { headers["X-Twiggy-CSRF"] = "1"; headers["Content-Type"] = "application/json"; }
+  if (method !== "GET") headers["X-Twiggy-CSRF"] = "1";
+  if (init.body !== undefined) headers["Content-Type"] = "application/json"; // a bodyless DELETE labelled as JSON is rejected
   let res: Response;
   try { res = await fetch(path, { ...init, method, headers, credentials: "same-origin" }); }
   catch { throw new ApiError(0, { code: "NETWORK", message: "Can't reach Twiggy Genie. Check your connection and try again." }); }
@@ -62,6 +63,7 @@ export interface CartItem { dish_id: string; name: string; quantity: number; uni
 export interface Cart {
   cart_id: string | null; version: number; restaurant: { restaurant_id: string; name: string } | null; items: CartItem[]; total_inr: number;
   eta: Eta | null; issues: { code: string; message: string; dishId?: string }[]; requires_acknowledgement: string[]; delivery_city: string;
+  request_budget_inr: number | null; request_limits?: { diet: string | null; exclude_allergens: string[] };
 }
 export interface Pick extends Dish { restaurant: { restaurant_id: string; name: string; cuisine: string }; reasons: string[] }
 export interface NowPicks {

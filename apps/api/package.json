@@ -12,7 +12,8 @@
     "perf": "tsx scripts/perf.ts",
     "db:generate": "drizzle-kit generate",
     "seed": "tsx src/db/seed-cli.ts",
-    "eval": "tsx evals/run.ts"
+    "eval": "tsx evals/run.ts",
+    "eval:mcp": "tsx evals/mcp-tasks.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.146",

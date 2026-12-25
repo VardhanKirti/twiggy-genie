@@ -25,6 +25,8 @@ export const dishView = (d: DishRow, etaMinutes: number | null) => ({
 const etaFor = (p: ProfileRow, r: RestaurantRow, d: DishRow) =>
   estimateEta([d.prepMinutes], { lat: r.lat, lng: r.lng }, { lat: p.lat, lng: p.lng });
 
+export type SortBy = "best" | "cheapest" | "fastest" | "top_rated";
+
 export interface SearchParams {
   request_text?: string | undefined;
   query?: string | undefined;
@@ -40,6 +42,7 @@ export interface SearchParams {
   /** request-level diet (can only tighten) */
   diet?: "veg" | "jain" | "eggetarian" | "nonveg" | undefined;
   limit?: number | undefined;
+  sort_by?: SortBy | undefined;
   dishes_per_restaurant?: number | undefined;
 }
 
@@ -48,9 +51,48 @@ const tokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean
 /** Words that describe the meal or restate a filter the server already enforces; they are not dish/restaurant name text. */
 const QUERY_NOISE = new Set(["food", "foods", "meal", "meals", "dish", "dishes", "something", "anything", "some", "any", "a", "an", "the", "for", "me", "my", "please", "i", "want", "like", "need", "order", "get", "give", "lunch", "dinner", "breakfast", "snack", "snacks", "light", "nice", "good", "best", "tasty", "delicious", "jain", "veg", "vegetarian", "vegan", "nonveg", "non", "free", "with", "without", "and", "or", "of", "to", "in", "from", "under", "below", "cheap", "spicy", "hot", "mild"]);
 const ALLERGEN_WORDS: Record<string, string[]> = { gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], soy: ["soy"], soya: ["soy"], peanut: ["peanut"], peanuts: ["peanut"], nut: ["tree_nut", "peanut"], nuts: ["tree_nut", "peanut"], shellfish: ["shellfish"] };
+/** Common other spellings of words that appear in the menus. A fixed list, not fuzzy matching: nothing is guessed. */
+const SPELLINGS: Record<string, string> = {
+  biriyani: "biryani", briyani: "biryani", biriani: "biryani", biryanee: "biryani",
+  panner: "paneer", paner: "paneer", panir: "paneer", paneeer: "paneer",
+  chiken: "chicken", chikken: "chicken", chikan: "chicken", murgh: "chicken", murg: "chicken",
+  dosai: "dosa", dosha: "dosa", dhosa: "dosa", idly: "idli", iddli: "idli", wada: "vada",
+  manchurion: "manchurian", manchuria: "manchurian", noodle: "noodles", nudles: "noodles", schezuan: "schezwan", szechuan: "schezwan", sichuan: "schezwan",
+  chawal: "rice", daal: "dal", dhal: "dal", chole: "chole", chhole: "chole", chana: "chole", paratha: "paratha", parantha: "paratha", prantha: "paratha",
+  sweets: "dessert", mithai: "dessert", meetha: "dessert",
+  anda: "egg", machli: "fish", jhinga: "prawn", gosht: "mutton", kheer: "kheer", gulabjamun: "gulab", sambhar: "sambar", paav: "pav", poori: "puri",
+};
+/** "cheapest" and friends are an ordering, not dish text. */
+const SORT_WORDS: Record<string, SortBy> = { cheapest: "cheapest", cheaper: "cheapest", sasta: "cheapest", sabse: "best", fastest: "fastest", quickest: "fastest", quick: "fastest", jaldi: "fastest", rated: "top_rated" };
+
+/** "biryani under 300 for two": the price is a filter and the party size is not dish text. */
+const PRICE_PHRASE = /\b(?:under|below|within|less than|upto|up to)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})(?!\d|\s*(?:mins?|minutes?|km)\b)(?:\s*(?:rupees|rs|inr)\b)?/gi;
+/** "dosa within 45 min" is a delivery time, not a price. */
+const ETA_PHRASE = /\b(?:under|below|within|less than|in)\s*(\d{1,3})\s*(?:mins?|minutes?)\b/gi;
+const PARTY_PHRASE = /\bfor\s+(?:one|two|three|four|five|six|\d{1,2})(?:\s+(?:people|persons?))?\b/gi;
+const DIET_PHRASE = /\bnon[\s-]*veg(?:etarian)?\b/gi;
+/** "veg biryani" and "non veg biryani" ask for a kind of dish; they only ever narrow what policy already allows. */
+export function queryDiet(q: string): "veg" | "nonveg" | "jain" | null {
+  if (new RegExp(DIET_PHRASE.source, "i").test(q)) return "nonveg";
+  if (/\bjain\b/i.test(q)) return "jain";
+  return /\b(veg|vegetarian)\b/i.test(q) ? "veg" : null;
+}
+export const queryEta = (q: string): number | undefined => {
+  const m = [...q.matchAll(ETA_PHRASE)].at(-1);
+  return m ? Number(m[1]) : undefined;
+};
+export const queryPrice = (q: string): number | undefined => {
+  const m = [...q.matchAll(PRICE_PHRASE)].at(-1);
+  return m ? Number(m[1]) : undefined;
+};
+
 /** Strip noise and any word that merely names an allergen the user already excludes ("gluten free"). egg stays: "egg curry" is a dish. */
 export function queryTokens(q: string, excluded: readonly string[]): string[] {
-  return tokens(q).filter((t) => !QUERY_NOISE.has(t) && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))));
+  return tokens(q.replace(ETA_PHRASE, " ").replace(PRICE_PHRASE, " ").replace(PARTY_PHRASE, " ").replace(DIET_PHRASE, " ")).filter((t) => !QUERY_NOISE.has(t) && !SORT_WORDS[t] && t !== "top" && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))))
+    .map((t) => {
+      const one = t.length > 3 ? t.replace(/(?<=ch|sh)es$|s$/, "") : t;
+      return SPELLINGS[one] ?? SPELLINGS[t] ?? one;
+    });
 }
 
 /**
@@ -70,42 +112,87 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const scope = p.restaurant_id ? rs.filter((r) => r.id === p.restaurant_id).map((r) => r.id) : rs.map((r) => r.id);
   const all = scope.length ? await db.select().from(dishes).where(inArray(dishes.restaurantId, scope)) : [];
   const qTokens = p.query ? queryTokens(p.query, cons.allergens) : [];
+  const asked = p.query ? queryDiet(p.query) : null;
+  const maxPrice = p.max_price_inr ?? (p.query ? queryPrice(p.query) : undefined);
+  const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
+  const sortBy: SortBy = p.sort_by ?? tokens(p.query ?? "").map((t) => SORT_WORDS[t]).find((s) => s && s !== "best") ?? "best";
 
   let filtered: Record<string, number> = {};
   let hits: { d: DishRow; r: RestaurantRow; eta: number | null; score: number }[] = [];
+  const lim = { price: maxPrice, eta: p.max_eta_minutes ?? (p.query ? queryEta(p.query) : undefined), rating: p.min_rating, minSpice: p.min_spice, maxSpice: p.max_spice };
   const collect = () => {
     filtered = {}; hits = [];
     const bump = (k: string) => (filtered[k] = (filtered[k] ?? 0) + 1);
     for (const d of all) {
       const r = byId.get(d.restaurantId)!;
       if (p.restaurant_id && r.id !== p.restaurant_id) continue;
-      if (p.cuisine && r.cuisine.toLowerCase() !== p.cuisine.toLowerCase()) continue;
+      if (p.cuisine && singular(r.cuisine) !== singular(p.cuisine)) continue;
       if (qTokens.length) {
         const hay = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
         if (!qTokens.every((t) => hay.includes(t))) continue;
       }
       const violations = evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r));
       if (violations.length) { for (const c of new Set(violations.map((v) => v.code))) bump(c); continue; }
-      if (p.max_price_inr !== undefined && d.pricePaise > Math.round(p.max_price_inr * 100)) { bump("OVER_PRICE"); continue; }
-      if (p.min_rating !== undefined && d.rating < p.min_rating) { bump("BELOW_RATING"); continue; }
-      if (p.min_spice !== undefined && d.spiceLevel < p.min_spice) { bump("BELOW_SPICE"); continue; }
-      if (p.max_spice !== undefined && d.spiceLevel > p.max_spice) { bump("ABOVE_SPICE"); continue; }
+      if (asked === "veg" && d.vegType !== "veg") { bump("NOT_ASKED_DIET"); continue; }
+      if (asked === "jain" && !(d.vegType === "veg" && d.jainFriendly)) { bump("NOT_ASKED_DIET"); continue; }
+      if (asked === "nonveg" && d.vegType === "veg") { bump("NOT_ASKED_DIET"); continue; }
+      if (lim.price !== undefined && d.pricePaise > Math.round(lim.price * 100)) { bump("OVER_PRICE"); continue; }
+      if (lim.rating !== undefined && d.rating < lim.rating) { bump("BELOW_RATING"); continue; }
+      if (lim.minSpice !== undefined && d.spiceLevel < lim.minSpice) { bump("BELOW_SPICE"); continue; }
+      if (lim.maxSpice !== undefined && d.spiceLevel > lim.maxSpice) { bump("ABOVE_SPICE"); continue; }
       const eta = etaFor(profile, r, d);
-      if (p.max_eta_minutes !== undefined && (eta === null || eta.minutes > p.max_eta_minutes)) { bump("OVER_ETA"); continue; }
+      if (lim.eta !== undefined && (eta === null || eta.minutes > lim.eta)) { bump("OVER_ETA"); continue; }
       // Transparent ranking: rating (50%) + faster ETA (30%) + cheaper (20%). Deterministic tie-break by id.
       const score = 0.5 * (d.rating / 5) + 0.3 * (1 - Math.min(eta?.minutes ?? 60, 60) / 60) + 0.2 * (1 - Math.min(d.pricePaise, 70600) / 70600);
       hits.push({ d, r, eta: eta?.minutes ?? null, score });
     }
   };
   collect(); // text match is ALWAYS all-words: never fuzzy-guess a restaurant or dish name
-  hits.sort((a, b) => b.score - a.score || a.d.id.localeCompare(b.d.id));
+  const closest = hits.length ? [] : closestOptions();
+  /** Nothing fits: for each preference, the nearest dish if only that one were relaxed. Diet and allergens are never relaxed. */
+  function closestOptions() {
+    const asked: { key: keyof typeof lim; gap: (h: (typeof hits)[number]) => number; say: (h: (typeof hits)[number]) => string }[] = [
+      { key: "price", gap: (h) => h.d.pricePaise, say: (h) => `raise the price limit to ₹${h.d.pricePaise / 100}` },
+      { key: "eta", gap: (h) => h.eta ?? Number.MAX_SAFE_INTEGER, say: (h) => `allow ${h.eta} minutes for delivery` },
+      { key: "rating", gap: (h) => -h.d.rating, say: (h) => `accept a rating of ${h.d.rating}` },
+      { key: "minSpice", gap: (h) => -h.d.spiceLevel, say: (h) => `accept spice level ${h.d.spiceLevel}` },
+      { key: "maxSpice", gap: (h) => h.d.spiceLevel, say: (h) => `accept spice level ${h.d.spiceLevel}` },
+    ];
+    const out: { change: string; restaurant_id: string; restaurant: string; dish: ReturnType<typeof dishView> }[] = [];
+    for (const a of asked) {
+      const was = lim[a.key];
+      if (was === undefined) continue;
+      lim[a.key] = undefined;
+      collect();
+      lim[a.key] = was;
+      const h = hits.sort((x, y) => a.gap(x) - a.gap(y) || x.d.id.localeCompare(y.d.id))[0];
+      if (h) out.push({ change: a.say(h), restaurant_id: h.r.id, restaurant: h.r.name, dish: dishView(h.d, h.eta) });
+    }
+    collect(); // restore the counts for the limits as asked
+    return out;
+  }
+  // A dish called what was asked beats one that merely comes from a restaurant or cuisine of that name.
+  let note: string | undefined;
+  if (qTokens.length) {
+    const named = hits.filter((h) => qTokens.every((t) => h.d.name.toLowerCase().includes(t)));
+    if (named.length) hits = named;
+    else if (hits.length) note = `No dish you can order is named "${qTokens.join(" ")}". These match the restaurant or cuisine name instead; do not present them as that dish.`;
+    else note = `Nothing you can order matches "${qTokens.join(" ")}" with these limits. Try fewer words, or leave query out and use the filters.`;
+  }
+  if (p.restaurant_id && !byId.has(p.restaurant_id)) note = `${p.restaurant_id} does not deliver to ${profile.city}.`;
+  // "best" is the blended score; the others order by the one thing asked for, with the score as tie-break.
+  const by: Record<SortBy, (h: (typeof hits)[number]) => number> = {
+    best: () => 0, cheapest: (h) => h.d.pricePaise, fastest: (h) => h.eta ?? Number.MAX_SAFE_INTEGER, top_rated: (h) => -h.d.rating,
+  };
+  const order = (a: (typeof hits)[number], b: (typeof hits)[number]) => by[sortBy](a) - by[sortBy](b) || b.score - a.score || a.d.id.localeCompare(b.d.id);
+  hits.sort(order);
 
   const perR = Math.min(p.dishes_per_restaurant ?? 4, 10);
   const limit = Math.min(p.limit ?? 5, 20);
   const grouped = new Map<string, typeof hits>();
   for (const h of hits) { const a = grouped.get(h.r.id) ?? []; a.push(h); grouped.set(h.r.id, a); }
   const results = [...grouped.values()]
-    .sort((a, b) => b[0]!.score - a[0]!.score || a[0]!.r.id.localeCompare(b[0]!.r.id))
+    .sort((a, b) => order(a[0]!, b[0]!))
     .slice(0, limit)
     .map((hs) => {
       const r = hs[0]!.r;
@@ -118,7 +205,10 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   return {
     city: profile.city,
     named_dishes: namedDishes,
-    applied_constraints: { diet: cons.diet, allergens: cons.allergens, unrecognised_allergens: cons.unknownAllergens },
+    applied_constraints: { diet: cons.diet, allergens: cons.allergens, unrecognised_allergens: cons.unknownAllergens, ...(cons.avoidFish ? { fish: "avoided: only vegetarian and egg dishes are offered" } : {}) },
+    sorted_by: sortBy,
+    ...(note ? { note } : {}),
+    ...(closest.length ? { closest_options: closest } : {}),
     eligible_dish_count: hits.length,
     filtered_out: filtered,
     results,
@@ -148,7 +238,8 @@ export async function getMenu(db: Db, userId: string, restaurantId: string) {
 }
 
 /** Deterministic, policy-checked substitutes for a rejected dish (same cuisine, similar price). */
-export async function suggestAlternatives(db: Db, userId: string, dishId: string, limit = 3, request: import("@twiggy/core").RequestConstraints = {}) {
+export async function suggestAlternatives(db: Db, userId: string, dishId: string, limit = 3, request: import("@twiggy/core").RequestConstraints = {},
+  within: { maxPricePaise?: number | undefined; restaurantId?: string | undefined } = {}) {
   const profile = await getProfile(db, userId);
   const cons: EffectiveConstraints = constraintsFor(profile, request);
   const [orig] = await db.select().from(dishes).where(eq(dishes.id, dishId)).limit(1);
@@ -161,8 +252,10 @@ export async function suggestAlternatives(db: Db, userId: string, dishId: string
   for (const d of await db.select().from(dishes)) {
     const r = rMap.get(d.restaurantId);
     if (!r || d.id === orig.id) continue;
+    if (within.restaurantId && d.restaurantId !== within.restaurantId) continue;
+    if (within.maxPricePaise !== undefined && d.pricePaise > within.maxPricePaise) continue;
     if (evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r)).length) continue;
-    const dist = (r.cuisine === origR.cuisine ? 0 : 100) + Math.abs(d.pricePaise - orig.pricePaise) / 100 + Math.abs(d.spiceLevel - orig.spiceLevel) * 5;
+    const dist = (r.cuisine === origR.cuisine ? 0 : 100) + (r.id === origR.id ? 0 : 50) + Math.abs(d.pricePaise - orig.pricePaise) / 100 + Math.abs(d.spiceLevel - orig.spiceLevel) * 5;
     out.push({ d, dist });
   }
   out.sort((a, b) => a.dist - b.dist || a.d.id.localeCompare(b.d.id));

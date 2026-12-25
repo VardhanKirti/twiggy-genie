@@ -23,13 +23,21 @@ external MCP client are **untrusted**. The only trusted components are the authe
 | Group shared-meal rule: each dish is checked against every member's own diet and allergens at add, join and finalize; errors never reveal whose constraint blocked it | `services/groups.ts` | `groups.test.ts` |
 | Genie chat renders every model/tool string as plain text (no HTML/Markdown injection); cards come from backend events, not from prose; the client sends only `{message}` or `{action}` plus its own conversation id (identity is the session cookie, never a field) | `app/genie`, `components/genie`, `/api/genie/chat` | `e2e/genie.spec.ts` (scripted stream) |
 | Genie never adds a substitute for a named dish without an explicit "yes" (server-enforced offer state; model prose is not shown; an offer clears any older pending preview) | `agent/genie.ts`, `agent/state.ts` | `genie.test.ts` (4 tests), eval S12 |
+| OAuth: PKCE S256 only, registered callbacks only, single-use codes, rotating refresh tokens (reuse ends the grant); OAuth tokens work on `/mcp` only and only a signed-in browser can approve | `services/oauth.ts`, `http/oauth-routes.ts` | `oauth.test.ts`, `e2e/oauth.spec.ts` |
+| A user can list and disconnect their connected apps; another user's connection id is a 404 | `services/oauth.ts` | `oauth.test.ts`, `e2e/trust.spec.ts` |
+| A limit stated in a refused assistant call still stands on the next call | `mcp/server.ts`, `services/cart.ts` | `mcp.e2e`, `redteam.test.ts` |
+| The MCP Apps view is read-only, has no network access and writes catalogue text as text | `mcp/widget.ts` | `e2e/mcp-app.spec.ts` |
 | Taste preferences can never relax safety rules (separate table, strict schema) | `services/preferences.ts` | `preferences.test.ts` |
 
 ## Known limitations (honest)
 * Allergen filtering uses dataset metadata. It is **not** a guarantee against real-world cross-contamination and the UI says so.
 * Rate limits are in-memory per process; a multi-instance deployment needs a shared store.
 * `POST /api/eval/token` is intentionally open (it is the required test contract); it is rate-limited and creates only isolated, token-only users.
-* Claude Desktop / Cursor MCP compatibility has **not** been verified.
+* Verified with a real client: Claude Code. Claude Desktop, ChatGPT and Cursor have **not** been verified.
+* A stated budget can be raised by sending `replace_max_total`, which is meant for "the user just said a new number". The server cannot check that they did; the order summary still shows the total for approval.
+* An outside assistant that holds a confirmation id can retry with the acknowledgement flags without asking its user; the server cannot prove a human turn.
+* Anyone can register an OAuth app under any name; the consent page shows the return address and warns when it is not a familiar one.
+* The server trusts forwarded client addresses (it sits behind a proxy), so per-address rate limits can be dodged by a caller that spoofs them.
 * Concurrency guarantees were exercised on PGlite (single connection). Re-verify on PostgreSQL (CI job provided).
 * Group orders re-check members' constraints at join, add and finalize, not at the host's final placement (the host's own rules are re-checked there). A member who adds an allergen after finalize is not re-validated.
 * Weather requests go to Open-Meteo with a rounded city-centre coordinate only; if it is down the feature degrades to time of day.

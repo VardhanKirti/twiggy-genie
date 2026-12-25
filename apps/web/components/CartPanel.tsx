@@ -32,8 +32,19 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
   const c = cart.data;
   if (cart.isLoading) return <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-16" /><Skeleton className="h-16" /></div>;
   if (cart.isError) return <div className="p-5"><Notice tone="error" title="Couldn't load your cart">{(cart.error as Error).message}</Notice></div>;
+  const limits = [
+    c?.request_budget_inr ? `up to ${inr(c.request_budget_inr)}` : "",
+    c?.request_limits?.diet ? `${c.request_limits.diet} only` : "",
+    c?.request_limits?.exclude_allergens.length ? `no ${c.request_limits.exclude_allergens.join(", ").replace(/_/g, " ")}` : "",
+  ].filter(Boolean).join(" · ");
+  const limitsNote = limits && (
+    <Notice tone="warn" title="Extra limits for this order">
+      <span>{limits}</span>
+      <button type="button" className="ml-2 min-h-11 font-semibold underline underline-offset-2" onClick={() => mut.mutate({ tool: "clear_cart", args: {} })}>Remove limits and empty the cart</button>
+    </Notice>
+  );
   if (!c || c.items.length === 0)
-    return <div className="p-5"><Empty icon={<ShoppingBag />} title="Your cart is empty">Add dishes from a restaurant. Only dishes that fit your diet and allergens can be added.</Empty></div>;
+    return <div className="space-y-3 p-5"><Empty icon={<ShoppingBag />} title="Your cart is empty">Add dishes from a restaurant. Only dishes that fit your diet and allergens can be added.</Empty>{limitsNote}</div>;
   const act = (tool: string, args: Record<string, unknown>) => mut.mutate({ tool, args });
   const err = mut.error instanceof ApiError ? mut.error : null;
   return (
@@ -44,6 +55,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
           <Link href={`/r/${c.restaurant?.restaurant_id}`} onClick={onNavigate} className="inline-flex min-h-11 items-center font-display text-lg font-bold hover:underline">{c.restaurant?.name}</Link>
         </div>
         {err && <Notice tone="error" title="That change was blocked">{err.message}</Notice>}
+        {limitsNote}
         <ul className="divide-y divide-line">
           {c.items.map((i) => (
             <li key={i.dish_id} className="flex items-center gap-2 py-2">

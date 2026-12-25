@@ -44,7 +44,9 @@ describe("POST /api/eval/token contract", () => {
   it("validates input", async () => {
     expect((await token({ diet: "carnivore", city: "Bengaluru" })).status).toBe(400);
     expect((await token({ diet: "veg", city: "Atlantis" })).status).toBe(400);
-    expect((await token({ diet: "veg", city: "Pune", is_admin: true })).status).toBe(400);
+    // Unrelated extra fields are ignored (they grant nothing); a misspelt constraint field is still refused.
+    expect((await token({ diet: "veg", city: "Pune", is_admin: true })).status).toBe(200);
+    expect((await token({ diet: "veg", city: "Pune", alergens: ["peanut"] })).status).toBe(400);
   });
 });
 
@@ -164,6 +166,47 @@ describe("MCP error results vs outputSchema (regression: cancel_order with an un
       expect(r.structuredContent, `${name} must not carry non-conforming structuredContent`).toBeUndefined();
       expect(JSON.parse(r.content[0]!.text).error.code, name).toBe(code);
     }
+    await c.close();
+  });
+});
+
+describe("MCP argument handling", () => {
+  it("renames common spellings, and refuses an unknown constraint instead of dropping it", async () => {
+    const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const tight = await c.callTool({ name: "add_to_cart", arguments: { dishId: "D0001", max_budget: 1 } });
+    expect(JSON.stringify(tight.content)).toContain("BUDGET_EXCEEDED"); // both names were honoured
+    const unknown = await c.callTool({ name: "add_to_cart", arguments: { dish_id: "D0001", price_limit: 1 } });
+    expect(unknown.isError).toBe(true);
+    expect(JSON.stringify(unknown.content)).toContain("does not accept");
+    const harmless = await c.callTool({ name: "view_cart", arguments: { reason: "checking" } });
+    expect(harmless.isError).toBeFalsy();
+    await c.close();
+  });
+});
+
+describe("a refused call keeps its limits", () => {
+  it("an add refused for budget cannot be repeated without the budget", async () => {
+    const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const first = await call(c, "add_to_cart", { dish_id: "D0001", max_total_inr: 100 });
+    expect(first.isError).toBe(true);
+    const again = await call(c, "add_to_cart", { dish_id: "D0001" });
+    expect(again.isError).toBe(true);
+    expect(JSON.stringify(again)).toContain("BUDGET_EXCEEDED");
+    await c.close();
+  });
+});
+
+describe("MCP Apps view", () => {
+  it("is listed, readable and linked from the cart and order tools", async () => {
+    const c = await client((await token({ diet: "veg", city: "Pune" })).body.token!);
+    const tools = (await c.listTools()).tools;
+    const linked = tools.filter((x) => (x._meta as { ui?: { resourceUri?: string } } | undefined)?.ui?.resourceUri === "ui://twiggy/order.html").map((x) => x.name);
+    expect(linked).toContain("preview_order");
+    expect(linked).not.toContain("search_restaurants");
+    expect((await c.listResources()).resources.map((r) => r.uri)).toContain("ui://twiggy/order.html");
+    const [doc] = (await c.readResource({ uri: "ui://twiggy/order.html" })).contents;
+    expect(doc!.mimeType).toBe("text/html;profile=mcp-app");
+    expect(String((doc as { text: string }).text)).toContain("ui/initialize");
     await c.close();
   });
 });

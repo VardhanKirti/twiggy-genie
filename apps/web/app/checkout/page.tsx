@@ -38,9 +38,15 @@ export default function Checkout() {
     if (!pv) return;
     setPlacing(true); setErr(null);
     try {
-      const order = await api.tool<Order>("place_order", {
+      const args = {
         confirmation_id: pv.confirmation_id, idempotency_key: idem.current,
         ...Object.fromEntries(pv.requires_acknowledgement.map((a) => [ACK_COPY[a]?.field ?? a, !!acks[a]])),
+      };
+      // The server refuses the first attempt on an order needing extra approval. The user has already ticked every box
+      // above (the button stays disabled otherwise), so send the same approval once more.
+      const order = await api.tool<Order>("place_order", args).catch((e: ApiError) => {
+        if (e.code !== "ACKNOWLEDGEMENT_REQUIRED" || !pv.requires_acknowledgement.every((a) => acks[a])) throw e;
+        return api.tool<Order>("place_order", args);
       });
       await qc.invalidateQueries({ queryKey: qk.cart }); await qc.invalidateQueries({ queryKey: qk.orders });
       router.push(`/orders/${order.order_id}?placed=1`);

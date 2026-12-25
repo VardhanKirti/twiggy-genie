@@ -1,3 +1,4 @@
+import { unknownRestaurant } from "./unknown-restaurant.js";
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { ModelMessage } from "ai";
 import { z } from "zod";
@@ -141,6 +142,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     let mcp: McpSession | null = null;
     let finalText = ""; let route = "none"; let error: string | null = null;
     const executedOk = new Set<string>(); const toolNames: string[] = [];
+    let restatedBudget = false; // the user said a total budget in THIS message, so it replaces an earlier cap on the cart
     const facts: Facts = emptyFacts();
     let lastCart: Record<string, unknown> | null = null;
     let lastSearch: Record<string, unknown> | null = null;
@@ -162,6 +164,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (name === "add_to_cart" && checkoutPick && (pickAdded || checkoutPick.id !== rawArgs.dish_id || checkoutPick.quantity !== (rawArgs.quantity ?? rawArgs.qty ?? 1)))
         return { ok: false, error: { code: "POLICY_VIOLATION", message: "Choose the dish from the current shortlist." } };
       const args = applyConstraintOverrides(name, rawArgs, state.constraints);
+      delete args.replace_max_total; // never the model's call
+      if (restatedBudget && CAP_TOOLS.has(name) && state.constraints.maxTotalInr !== undefined) {
+        args.max_total_inr = state.constraints.maxTotalInr; args.replace_max_total = true;
+      }
       if (name === "search_restaurants") args.request_text = userText;
       const ts = Date.now();
       if (!internal) sink({ type: "tool", name, status: "start", args: summarizeArgs(args) });
@@ -345,6 +351,19 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         say("Which item do you mean? Your cart is empty and I haven't shown you any dishes yet — tell me what you'd like to order and I'll take it from there."); return await finish();
       }
 
+      // ============ deterministic gate: a named restaurant that does not deliver here ============
+      // A model once ordered from a different restaurant instead of saying so. A silent substitute is never acceptable.
+      const missing = unknownRestaurant(userText, (await ctx.db.select({ name: restaurants.name, city: restaurants.city }).from(restaurants)), String((cartCtx.cart as { delivery_city: string }).delivery_city));
+      if (missing) {
+        route = "clarify"; sink({ type: "route", route, constraints: state.constraints });
+        state.choices = null;
+        say(inUserLanguage(userText,
+          `${missing} doesn't deliver to your city, so I haven't added or ordered anything. Tell me a dish or cuisine and I'll find it at a restaurant that does.`,
+          `${missing} aapke city mein deliver nahi karta, isliye maine kuch add ya order nahi kiya. Koi dish ya cuisine batao, main yahan ke restaurant se dhoondh deta hoon.`,
+          `${missing} आपके शहर में डिलीवर नहीं करता, इसलिए मैंने कुछ नहीं जोड़ा या ऑर्डर किया। कोई डिश या खाने का प्रकार बताइए, मैं यहाँ के रेस्टोरेंट से ढूँढ दूँगा।`));
+        return await finish();
+      }
+
       // ============ router (Groq, structured output) ============
       const history = await recentHistory(8);
       let r: RouterOut;
@@ -368,6 +387,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
       if (r.reset_constraints) state.constraints = { diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens };
       state.constraints = mergeConstraints(state.constraints, routerToConstraints(r));
+      const stated = routerToConstraints(r).maxTotalInr;
+      restatedBudget = stated !== undefined && userText.replace(/(\d),(?=\d)/g, "$1").includes(String(stated));
       seedNumbers();
       sink({ type: "route", route, constraints: state.constraints, ...(routerDegraded ? { degraded: "router_fallback" as const } : {}) });
 
@@ -549,6 +570,9 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       const idem = `genie-${conversationId}-${p.confirmationId.slice(-12)}`;
       const args = { confirmation_id: p.confirmationId, idempotency_key: idem, ...(p.requires.includes("high_value") ? { acknowledge_high_value: true } : {}), ...(p.requires.includes("default_budget") ? { acknowledge_default_budget: true } : {}) };
       let r = await exec("place_order", args);
+      // The server always refuses the first attempt on an order needing extra approval. Reaching here with requirements
+      // means the user has approved twice (stage "ack"), so that approval is sent again.
+      if (!r.ok && r.error.code === "ACKNOWLEDGEMENT_REQUIRED" && p.requires.length) r = await exec("place_order", args);
       if (!r.ok && ["TRANSPORT_ERROR", "TIMEOUT"].includes(r.error.code)) r = await exec("place_order", args); // same idempotency key ⇒ safe reconcile
       if (r.ok) {
         lastOrder = r.data; state.pending = null; state.focusDishIds = [];
@@ -761,6 +785,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
   }
 }
 
+const CAP_TOOLS = new Set(["add_to_cart", "preview_order", "update_cart_item", "replace_cart_item"]);
+
 /** Deterministic parameter overrides: user-stated constraints are re-applied no matter what the model passes. */
 export function applyConstraintOverrides(tool: string, args: Record<string, unknown>, c: Constraints): Record<string, unknown> {
   const a = { ...args };
@@ -773,7 +799,7 @@ export function applyConstraintOverrides(tool: string, args: Record<string, unkn
     if (c.extraAllergens.length) a.exclude_allergens = [...new Set([...(Array.isArray(a.exclude_allergens) ? (a.exclude_allergens as string[]) : []), ...c.extraAllergens])];
     if (c.diet) a.diet = c.diet;
   }
-  if (["add_to_cart", "preview_order", "update_cart_item", "replace_cart_item"].includes(tool)) {
+  if (CAP_TOOLS.has(tool)) {
     if (c.diet) a.diet = c.diet;
     if (c.extraAllergens.length) a.exclude_allergens = c.extraAllergens;
     const cap = minOf(a.max_total_inr, c.maxTotalInr); if (cap !== undefined) a.max_total_inr = cap;

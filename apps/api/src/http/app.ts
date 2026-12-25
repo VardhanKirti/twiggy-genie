@@ -12,14 +12,17 @@ import { AppError } from "../lib/errors.js";
 import { scanForInjection } from "../lib/injection.js";
 import { isTerminal } from "../lib/lifecycle.js";
 import { OPS, opByName } from "../ops.js";
-import { createMcpServer, execute } from "../mcp/server.js";
+import { createMcpServer, execute, normalizeArgs } from "../mcp/server.js";
+import { runRedTeam } from "../redteam.js";
 import {
-  EvalTokenInput, ProfileInput, SignupInput, createEvalUser, createSession, destroySession, login, signup, userFromBearer, userFromSession,
+  ProfileInput, SignupInput, createEvalUser, createSession, destroySession, isOAuthToken, login, parseEvalTokenInput, signup, userFromBearer, userFromSession,
 } from "../services/auth.js";
+import { approveOrder, pendingApprovals } from "../services/approvals.js";
 import { eventsSince, getOrder } from "../services/orders.js";
 import { getProfile, publicProfile, updateProfile } from "../services/profile.js";
 import { PreferencePatch, getPreferences, resetPreferences, updatePreferences } from "../services/preferences.js";
 import { loadEvalArtifact } from "./evals-route.js";
+import { RESOURCE_METADATA_PATH, registerOAuthRoutes } from "./oauth-routes.js";
 import { activeGroup, shareCart, cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, groupMenu, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
 import { mealMenu, openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
 import { getHistory, runTurn, type GenieDeps } from "../agent/genie.js";
@@ -73,9 +76,9 @@ export async function buildApp(o: AppOptions) {
   });
 
   /** Identity comes ONLY from here. Bearer first; cookie sessions require CSRF protection on writes. */
-  async function authenticate(req: FastifyRequest, opts: { allowCookie: boolean }): Promise<string> {
+  async function authenticate(req: FastifyRequest, opts: { allowCookie: boolean; allowBearer?: boolean }): Promise<string> {
     const h = req.headers.authorization;
-    if (h?.startsWith("Bearer ")) {
+    if (h?.startsWith("Bearer ") && opts.allowBearer !== false) {
       const uid = await userFromBearer(ctx, h.slice(7).trim());
       if (uid) return uid;
       throw new AppError("UNAUTHENTICATED", "Invalid or expired bearer token.", {}, 401);
@@ -118,10 +121,17 @@ export async function buildApp(o: AppOptions) {
 
   // ---- required evaluation contract ----
   app.post("/api/eval/token", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = EvalTokenInput.parse(req.body ?? {});
+    const body = parseEvalTokenInput(req.body ?? {});
     const token = await createEvalUser(ctx, body);
     return reply.status(200).send({ token });
   });
+
+  // ---- live "try to break it": fixed attacks on throwaway accounts, so it needs no sign-in ----
+  app.post("/api/redteam", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async () => runRedTeam(ctx));
+
+  // ---- OAuth sign-in for MCP clients (Claude, ChatGPT): connect with just the /mcp URL ----
+  const issuer = o.publicBaseUrl.replace(/\/+$/, "");
+  await registerOAuthRoutes(app, { ctx, issuer, webOrigin: o.webOrigin, sessionUser: (req) => authenticate(req, { allowCookie: true, allowBearer: false }) });
 
   // ---- MCP (Streamable HTTP, stateless, bearer-only) ----
   app.route({
@@ -130,15 +140,29 @@ export async function buildApp(o: AppOptions) {
   });
   app.post("/mcp", async (req, reply) => {
     const h = req.headers.authorization;
-    const uid = h?.startsWith("Bearer ") ? await userFromBearer(ctx, h.slice(7).trim()) : null;
-    if (!uid) return reply.status(401).header("WWW-Authenticate", 'Bearer realm="twiggy-mcp"').send({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized: provide a valid bearer token." }, id: null });
-    const server = createMcpServer(ctx, { userId: uid, correlationId: req.id, channel: "mcp" });
+    const uid = h?.startsWith("Bearer ") ? await userFromBearer(ctx, h.slice(7).trim(), { oauth: true }) : null;
+    // The challenge tells an OAuth client where to start: its protected-resource metadata.
+    const challenge = `Bearer realm="twiggy-mcp", resource_metadata="${issuer}${RESOURCE_METADATA_PATH}"${h ? ', error="invalid_token"' : ""}`;
+    if (!uid) return reply.status(401).header("WWW-Authenticate", challenge).send({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized: provide a valid bearer token." }, id: null });
+    for (const m of [req.body].flat() as { method?: string; params?: { name?: string; arguments?: unknown } }[]) {
+      const op = m?.method === "tools/call" ? opByName(String(m.params?.name)) : undefined;
+      if (!op) continue;
+      const n = normalizeArgs(op, m.params!.arguments);
+      if (!n.error) m.params!.arguments = n.args; // otherwise leave it: execute() reports the same error as a tool result
+    }
+    // Someone who signed an assistant in approves over-limit orders themselves, on the website.
+    const forPerson = await isOAuthToken(ctx, h!.slice(7).trim());
+    const server = createMcpServer(forPerson ? { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` } : ctx, { userId: uid, correlationId: req.id, channel: "mcp" });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true } as never);
     reply.hijack();
     reply.raw.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req.raw, reply.raw, req.body);
   });
+
+  // ---- approvals: browser session only, so an assistant's token can never approve its own order ----
+  app.get("/api/approvals", async (req) => pendingApprovals(ctx, await authenticate(req, { allowCookie: true, allowBearer: false })));
+  app.post("/api/approvals/:id", async (req) => approveOrder(ctx, await authenticate(req, { allowCookie: true, allowBearer: false }), (req.params as { id: string }).id));
 
   // ---- auth ----
   app.post("/api/auth/signup", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -264,7 +288,9 @@ export async function buildApp(o: AppOptions) {
     const uid = await authenticate(req, { allowCookie: true });
     const op = opByName((req.params as { name: string }).name);
     if (!op) throw new AppError("NOT_FOUND", "Unknown tool.", {}, 404);
-    const args = z.object(op.input).parse(req.body ?? {});
+    const n = normalizeArgs(op, req.body ?? {});
+    if (n.error) throw n.error;
+    const args = z.object(op.input).parse(n.args);
     const r = await execute(ctx, op, { userId: uid, correlationId: req.id, channel: "web" }, args);
     if (r.ok) return r.data;
     return reply.status(r.status).send({ error: { ...r.error, correlation_id: req.id } });

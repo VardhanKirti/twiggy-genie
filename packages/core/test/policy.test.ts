@@ -119,3 +119,41 @@ describe("ETA", () => {
     expect(estimateEta([20], { lat: NaN, lng: 1 }, { lat: 1, lng: 1 })).toBeNull();
   });
 });
+
+describe("allergens written as people say them", () => {
+  it.each([
+    [["severe peanut"], ["peanut"]], [["peanut allergy"], ["peanut"]], [["allergic to milk"], ["dairy"]], [["lactose intolerant"], ["dairy"]],
+    [["gluten-free"], ["gluten"]], [["treenuts"], ["tree_nut"]], [["peanuts and shellfish"], ["peanut", "shellfish"]], [["paneer, ghee"], ["dairy"]],
+    [["none"], []], [["No allergies"], []],
+  ])("%j", (input, expected) => expect(normalizeAllergens(input)).toEqual({ canonical: expected, unknown: [] }));
+  it("keeps the whole term unknown when any part is not labelled", () => {
+    for (const term of ["sesame", "fish", "peanut and sesame"]) expect(normalizeAllergens([term]).unknown).toEqual([term]);
+  });
+});
+
+describe("fish or seafood allergy", () => {
+  const profile = (allergens: string[]) => mergeConstraints({ diet: "nonveg", allergens, city: "Pune" });
+  const restaurant = { id: "R1", city: "Pune", isOpen: true };
+  const dish = (vegType: "veg" | "egg" | "nonveg") => ({ id: "D1", restaurantId: "R1", vegType, jainFriendly: false, allergens: [] as string[], pricePaise: 100 });
+  it("serves only vegetarian and egg dishes, never an unlabelled non-veg one", () => {
+    for (const term of ["fish", "severe fish allergy", "seafood", "no seafood", "machli"]) {
+      const c = profile([term]);
+      expect(evaluateDish(c, dish("veg"), restaurant), term).toEqual([]);
+      expect(evaluateDish(c, dish("egg"), restaurant), term).toEqual([]);
+      expect(evaluateDish(c, dish("nonveg"), restaurant).map((v) => v.code), term).toEqual(["ALLERGEN_VIOLATION"]);
+    }
+    expect(profile(["seafood"]).allergens).toEqual(["shellfish"]);
+    expect(profile(["crustaceans", "mollusc", "squid"])).toMatchObject({ allergens: ["shellfish"], unknownAllergens: [] });
+  });
+  it("still blocks everything when the same phrase names something unlabelled", () => {
+    expect(evaluateDish(profile(["fish and sesame"]), dish("veg"), restaurant).map((v) => v.code)).toEqual(["METADATA_INVALID"]);
+  });
+});
+
+describe("everyday allergen phrases", () => {
+  it("reads them as the allergen meant", () => {
+    for (const [term, want] of [["cashew nuts", ["tree_nut"]], ["cashew nut allergy", ["tree_nut"]], ["peanut butter", ["peanut"]], ["peanut oil", ["peanut"]], ["soy milk", ["soy"]]] as const)
+      expect(normalizeAllergens([term]), term).toEqual({ canonical: want, unknown: [] });
+    expect(mergeConstraints({ diet: "nonveg", allergens: ["fish and peanut"], city: "Pune" })).toMatchObject({ allergens: ["peanut"], unknownAllergens: [], avoidFish: true });
+  });
+});

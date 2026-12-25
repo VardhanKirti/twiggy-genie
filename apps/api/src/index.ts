@@ -36,6 +36,10 @@ if (env.RETENTION_DAYS > 0) {
 }
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });
+// A warning, not a crash: OAuth sign-in needs real public addresses, everything else works without them.
+if (env.NODE_ENV === "production")
+  for (const k of ["PUBLIC_BASE_URL", "WEB_ORIGIN"] as const)
+    if (!env[k].startsWith("https://")) app.log.warn({ [k]: env[k] }, `${k} is not a public https address: OAuth sign-in from assistants will fail`);
 app.log.info({ seeded: rep, simSpeed: env.SIM_SPEED, tracing: otel.enabled }, "twiggy api ready");
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void otel.shutdown().catch(() => undefined).finally(() => process.exit(0)); });
 const stop = async () => { clearInterval(worker); if (retention) clearInterval(retention); await app.close(); await h.close(); process.exit(0); };

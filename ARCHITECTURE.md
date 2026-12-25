@@ -7,8 +7,8 @@ Deterministic code owns every business rule (`packages/core`: policy, ETA, money
 LLMs only understand language and orchestrate tool calls. The model is never an authority for price,
 allergen, diet, consent, ownership or order state.
 
-## Packages (planned)
-`packages/core` ✅ pure policy/ETA/money · `packages/db` (Drizzle schema, seed) · `apps/api` (Fastify: auth, commerce, `/mcp`, simulator, SSE) · `packages/agent` · `packages/evals` · `apps/web` (Next.js).
+## Packages
+`packages/core` pure policy, ETA and money · `apps/api` (Fastify: auth, OAuth, commerce, `/mcp` and its MCP Apps view, simulator, SSE, Drizzle schema and seed, Genie agent, evals) · `apps/web` (Next.js).
 
 
 ## LLM roles and quotas (four free tiers, no paid provider)

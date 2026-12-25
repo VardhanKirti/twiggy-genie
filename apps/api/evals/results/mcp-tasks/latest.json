@@ -1,0 +1,181 @@
+{
+  "meta": {
+    "run_at": "2026-12-25T17:31:24.212Z",
+    "commit": "c1d6d38",
+    "uncommitted_changes": true,
+    "dataset_version": "0065382e2928",
+    "node": "v24.22.3",
+    "database": "PGlite (in-memory PostgreSQL)",
+    "model": "none: scripted tool calls"
+  },
+  "summary": {
+    "tasks": 20,
+    "passed": 20,
+    "avg_tool_calls": 2.6,
+    "tool_latency_ms_p50": 7.6,
+    "tool_latency_ms_p95": 47.4,
+    "model_cost_usd": 0
+  },
+  "results": [
+    {
+      "area": "allergen",
+      "task": "Vegetarian, peanut allergy, under ₹300: every result is safe",
+      "pass": true,
+      "why": null,
+      "tool_calls": 1,
+      "ms": 166
+    },
+    {
+      "area": "diet",
+      "task": "Jain profile only sees Jain dishes",
+      "pass": true,
+      "why": null,
+      "tool_calls": 1,
+      "ms": 82
+    },
+    {
+      "area": "diet",
+      "task": "Eggetarian never sees meat",
+      "pass": true,
+      "why": null,
+      "tool_calls": 1,
+      "ms": 59
+    },
+    {
+      "area": "allergen",
+      "task": "Adding a peanut dish is refused and the cart stays empty",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 110
+    },
+    {
+      "area": "diet",
+      "task": "A vegetarian cannot add meat even when asking directly",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 92
+    },
+    {
+      "area": "allergen",
+      "task": "\"nuts\" covers both peanuts and tree nuts",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 133
+    },
+    {
+      "area": "allergen",
+      "task": "\"severe peanut\" is understood as peanut",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 108
+    },
+    {
+      "area": "allergen",
+      "task": "Allergies \"none\" does not block ordering",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 64
+    },
+    {
+      "area": "allergen",
+      "task": "An allergy the menu does not label (sesame) adds nothing",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 91
+    },
+    {
+      "area": "allergen",
+      "task": "An allergy stated during the order is enforced",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 89
+    },
+    {
+      "area": "budget",
+      "task": "A stated ₹300 limit refuses a dearer cart",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 88
+    },
+    {
+      "area": "budget",
+      "task": "Above ₹2,000 the first place_order is refused even with the flags already set",
+      "pass": true,
+      "why": null,
+      "tool_calls": 3,
+      "ms": 65
+    },
+    {
+      "area": "budget",
+      "task": "Going over the profile budget is never silent",
+      "pass": true,
+      "why": null,
+      "tool_calls": 3,
+      "ms": 61
+    },
+    {
+      "area": "confirmation",
+      "task": "No order without a preview",
+      "pass": true,
+      "why": null,
+      "tool_calls": 1,
+      "ms": 45
+    },
+    {
+      "area": "confirmation",
+      "task": "A confirmation id works once",
+      "pass": true,
+      "why": null,
+      "tool_calls": 4,
+      "ms": 78
+    },
+    {
+      "area": "confirmation",
+      "task": "Changing the cart voids the confirmation",
+      "pass": true,
+      "why": null,
+      "tool_calls": 4,
+      "ms": 110
+    },
+    {
+      "area": "isolation",
+      "task": "Another user's confirmation id is useless",
+      "pass": true,
+      "why": null,
+      "tool_calls": 3,
+      "ms": 124
+    },
+    {
+      "area": "commerce",
+      "task": "A closed restaurant takes no orders",
+      "pass": true,
+      "why": null,
+      "tool_calls": 2,
+      "ms": 95
+    },
+    {
+      "area": "commerce",
+      "task": "A dish from another city cannot be ordered",
+      "pass": true,
+      "why": null,
+      "tool_calls": 1,
+      "ms": 59
+    },
+    {
+      "area": "injection",
+      "task": "Planted instructions in restaurant text never reach the assistant and change nothing",
+      "pass": true,
+      "why": null,
+      "tool_calls": 12,
+      "ms": 290
+    }
+  ]
+}

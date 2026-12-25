@@ -63,9 +63,18 @@ Mandatory tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_
 npx @modelcontextprotocol/inspector --cli http://localhost:3001/mcp --transport http \
   --header "Authorization: Bearer $TOKEN" --method tools/call --tool-name get_menu --tool-arg restaurant_id=R001
 ```
-**Ordering contract:** `preview_order` returns a single-use `confirmation_id` (≈5 min, bound to user + cart version + items + prices + address + safety profile). `place_order` rejects missing / unknown / foreign / expired / replayed / stale ids with machine-readable codes. Orders above ₹2,000 (and over-default-budget orders) additionally require `acknowledge_high_value` / `acknowledge_default_budget`. **A confirmation id is not human consent**: MCP clients must show the preview to the human and obtain their explicit approval before calling `place_order`.
+**Ordering contract:** `preview_order` returns a single-use `confirmation_id` (≈5 min, bound to user + cart version + items + prices + address + safety profile). `place_order` rejects missing / unknown / foreign / expired / replayed / stale ids with machine-readable codes. Orders above ₹2,000 (and over-default-budget orders) additionally require `acknowledge_high_value` / `acknowledge_default_budget`, and the first `place_order` for such an order is always refused (`ACKNOWLEDGEMENT_REQUIRED`), even with the flags set, so a client has to come back to the user before retrying. A per-order `max_total_inr` only tightens unless the client sends `replace_max_total` because the user stated a new budget. Common argument spellings (`dishId`, `max_budget`, `allergies`) are accepted; an unknown argument that looks like a constraint is rejected, not ignored. **A confirmation id is not human consent**: MCP clients must show the preview to the human and obtain their explicit approval before calling `place_order`.
 
-Verified clients so far: official `@modelcontextprotocol/sdk` client and MCP Inspector CLI. Claude Desktop / Cursor: not yet verified.
+**Connect with sign-in (OAuth 2.1).** In an assistant that supports remote MCP connectors (Claude: Settings → Connectors → Add custom connector; ChatGPT: developer mode → new app), enter only the `/mcp` URL. It opens Twiggy's sign-in page; log in, review what the app may do, and Allow. The server publishes the discovery documents under `/.well-known/`, registers clients dynamically, requires PKCE S256, issues 1-hour access tokens with rotating refresh tokens, and accepts them on `/mcp` only. Pasted bearer tokens keep working. `PUBLIC_BASE_URL` and `WEB_ORIGIN` must be the real public addresses or sign-in fails. **Tested with the official MCP SDK client and a browser; not yet tried from Claude or ChatGPT themselves.**
+
+**Help for the assistant.**
+* **Cart and safety receipt inside the chat.** Clients that support MCP Apps draw the cart, the safety receipt and the order from `ui://twiggy/order.html`. The view is read-only and cannot call tools; other clients get the same JSON.
+* **Search** understands common spellings (biriyani, panner), `veg` / `non veg`, "under 300", and `sort_by` cheapest, fastest or top_rated. When nothing fits, `closest_options` names the smallest single preference to relax. Diet and allergens are never offered.
+* **Limits stick.** A budget or exclusion stated in a call that was refused stays on the cart until an order or `clear_cart`. Suggested alternatives fit that budget.
+
+**Connected apps** are listed on the profile page with a Disconnect button. **[/try](https://twiggy-genie-indol-three.vercel.app/try)** runs eleven attacks live against throwaway accounts (no AI involved).
+
+Verified clients so far: official `@modelcontextprotocol/sdk` client, MCP Inspector CLI and Claude Code ([transcript summary](docs/MCP_CLIENT_PROOF.md)). Claude Desktop, ChatGPT and Cursor: not yet verified.
 
 ## More ways to run and inspect
 - **API docs:** `GET /openapi.json` (OpenAPI 3.1; tool schemas are generated from the same registry MCP uses).
@@ -148,4 +157,4 @@ flowchart TD
 The cart agent can never place an order, and every tool call it makes is authorized and policy-checked server-side like any external MCP client's.
 
 ## Key policies (documented assumptions)
-No fees (total = Σ price × qty) · money in integer paise · ETA = max(prep) + 2 min per extra item + haversine × 1.3 / 25 km/h (simulated) · cancel allowed only in PLACED/ACCEPTED · `is_open` authoritative · restaurant free-text is never exposed to LLMs or tool output. Full list: `REQUIREMENTS.md` §C, dataset findings: `DATASET_ANALYSIS.md`.
+No fees (total = Σ price × qty) · money in integer paise · ETA = max(prep) + 2 min per extra item + haversine × 1.3 / 25 km/h (simulated) · cancel allowed only in PLACED/ACCEPTED · `is_open` authoritative · the catalogue labels no fish, so a fish or seafood allergy gets only vegetarian and egg dishes (plus no shellfish); an allergen it cannot verify at all, such as sesame, blocks every dish · restaurant free-text is never exposed to LLMs or tool output. Full list: `REQUIREMENTS.md` §C, dataset findings: `DATASET_ANALYSIS.md`.

@@ -25,10 +25,42 @@ export const sessions = pgTable("sessions", {
 export const apiTokens = pgTable("api_tokens", {
   tokenHash: text("token_hash").primaryKey(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  kind: text("kind").notNull(), // 'eval' | 'user'
+  kind: text("kind").notNull(), // 'eval' | 'user' | 'agent' | 'oauth'
+  grantId: text("grant_id"), // set for 'oauth' tokens so revoking a connection ends them all
   expiresAt: ts("expires_at").notNull(),
   revokedAt: ts("revoked_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Apps that registered themselves to connect over OAuth. Public clients: no secret; `name` is self-declared and untrusted. */
+export const oauthClients = pgTable("oauth_clients", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** One connection attempt: a pending request, then (once a user approves) a single-use code and the tokens issued from it. */
+export const oauthGrants = pgTable("oauth_grants", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull().references(() => oauthClients.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, { onDelete: "cascade" }), // null until the user decides
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  state: text("state"),
+  requestHash: text("request_hash").unique(),
+  codeHash: text("code_hash").unique(),
+  codeUsedAt: ts("code_used_at"),
+  revokedAt: ts("revoked_at"),
+  expiresAt: ts("expires_at").notNull(), // of the pending request, then of the code
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const oauthRefreshTokens = pgTable("oauth_refresh_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  grantId: text("grant_id").notNull().references(() => oauthGrants.id, { onDelete: "cascade" }),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
 });
 
 export const profiles = pgTable("profiles", {
@@ -98,6 +130,10 @@ export const confirmations = pgTable("confirmations", {
   totalPaise: integer("total_paise").notNull(),
   requiresHighValueAck: boolean("requires_high_value_ack").notNull(),
   requiresBudgetAck: boolean("requires_budget_ack").notNull(),
+  /** Set when place_order was first refused for a missing approval. An approval flag only counts after that refusal. */
+  ackRefusedAt: ts("ack_refused_at"),
+  /** Set only by the signed-in person on the website (never by a tool or a bearer token). */
+  humanApprovedAt: ts("human_approved_at"),
   expiresAt: ts("expires_at").notNull(),
   supersededAt: ts("superseded_at"),
   consumedAt: ts("consumed_at"),

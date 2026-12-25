@@ -41,7 +41,7 @@ Why this works: the API does **not** touch the database while idle (its order wo
 * **Root Directory:** `apps/web`. Keep **Include source files outside of the Root Directory** switched on.
 * **Environment Variables:** `API_ORIGIN` = `https://twiggy-api-7oay.onrender.com` (no trailing slash).
 * Deploy. Note the address Vercel gives you (like `https://twiggy-genie.vercel.app`).
-* On Render, set `twiggy-api` > `WEB_ORIGIN` to that Vercel address and save (the API restarts).
+* On Render, set `twiggy-api` > `WEB_ORIGIN` to that Vercel address and save (the API restarts). Also check `PUBLIC_BASE_URL` is this API's exact public address: OAuth sign-in from Claude or ChatGPT fails if it is wrong.
 * If you change `API_ORIGIN` later, redeploy the Vercel project, because it is read at build time.
 
 **4. Cloudflare: the keep-alive.**

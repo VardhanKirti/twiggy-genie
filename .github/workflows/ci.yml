@@ -25,6 +25,8 @@ jobs:
         run: pnpm -r typecheck
       - name: Unit + integration + adversarial tests (PGlite)
         run: pnpm -r test
+      - name: Judge-style ordering tasks over MCP (no model, no cost)
+        run: pnpm eval:mcp
       - name: Coverage gate (policy core 100%, API domain layer >= 90% branches)
         run: pnpm --filter @twiggy/core test:coverage && pnpm --filter @twiggy/api test:coverage
       # Same suites against real PostgreSQL, where row locks and concurrent placement are genuinely exercised.

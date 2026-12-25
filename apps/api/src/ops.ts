@@ -19,9 +19,11 @@ import { orders } from "./db/schema.js";
  * execute these exact handlers — there is no privileged internal path around policy or confirmation.
  * `userId` comes from authenticated server context ONLY; no operation accepts a user id argument.
  */
-const safetyInputs = { diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional() };
-type SafetyInput = { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[] };
-const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), diet: args.diet, extraAllergens: args.exclude_allergens });
+const safetyInputs = { diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  replace_max_total: z.boolean().optional().describe("true ONLY when the user just stated a new budget for this order: max_total_inr then replaces the earlier cap instead of only lowering it."),
+};
+type SafetyInput = { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean };
+const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total });
 
 export interface Op {
   name: string;
@@ -46,7 +48,7 @@ const CartItemOut = z.object({ rating: z.number().optional(),
 });
 const CartOut = z.object({
   cart_id: z.string().nullable(), version: z.number(), restaurant: z.object({ restaurant_id: z.string(), name: z.string() }).nullable(),
-  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), eta: Eta,
+  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), request_limits: z.object({ diet: z.string().nullable(), exclude_allergens: z.array(z.string()) }).optional(), eta: Eta,
   issues: z.array(z.object({ code: z.string(), message: z.string(), dishId: z.string().optional() })),
   requires_acknowledgement: z.array(z.string()), delivery_city: z.string(),
 });
@@ -66,7 +68,7 @@ const qtyAlias = z.number().int().optional();
 const defs = [
   {
     name: "search_restaurants", title: "Search restaurants and dishes", kind: "read", idempotent: true,
-    description: "Find restaurants and dishes in the user's delivery city. Results are ALREADY filtered by the user's diet and allergens (never ranked if unsafe). Filters: text query (dish/restaurant/cuisine), cuisine, max price (₹ per dish), min rating, max delivery ETA (minutes, simulated), spice range, extra allergens to avoid. `filtered_out` counts what was removed and why, so you can explain an empty result honestly. Example: {\"query\":\"paneer\",\"max_price\":300,\"min_spice\":3,\"max_eta_minutes\":30}.",
+    description: "Find restaurants and dishes in the user's delivery city. Results are ALREADY filtered by the user's diet and allergens (never ranked if unsafe). Filters: text query (dish/restaurant/cuisine), cuisine, max price (₹ per dish), min rating, max delivery ETA (minutes, simulated), spice range, extra allergens to avoid. Set `sort_by` for cheapest, fastest or top_rated. `filtered_out` counts what was removed and why, so you can explain an empty result honestly. When nothing fits, `closest_options` gives the smallest single change that would (never to diet or allergies): offer it to the user, do not apply it yourself. Example: {\"query\":\"paneer\",\"max_price\":300,\"min_spice\":3,\"max_eta_minutes\":30}.",
     input: {
       request_text: z.string().max(1500).optional(), query: z.string().max(100).optional(), cuisine: z.string().max(40).optional(), restaurant_id: z.string().regex(/^R\d{3}$/).optional(),
       max_price: z.number().positive().optional().describe("Max price per dish in ₹"), max_price_inr: z.number().positive().optional(),
@@ -76,20 +78,22 @@ const defs = [
       exclude_allergens: z.array(z.string().max(40)).max(10).optional(),
       city: z.string().optional().describe("Ignored unless it differs from the delivery city, in which case a note is returned."),
       limit: z.number().int().min(1).max(20).optional(),
+      sort_by: z.enum(["best", "cheapest", "fastest", "top_rated"]).optional().describe("Result order. Use \"cheapest\" for the lowest price, \"fastest\" for the shortest ETA."),
     },
     output: z.object({
-      city: z.string(), named_dishes: z.array(z.string()).optional(), applied_constraints: z.object({ diet: z.string(), allergens: z.array(z.string()), unrecognised_allergens: z.array(z.string()) }),
-      eligible_dish_count: z.number(), filtered_out: z.record(z.string(), z.number()),
+      city: z.string(), named_dishes: z.array(z.string()).optional(), applied_constraints: z.object({ diet: z.string(), allergens: z.array(z.string()), unrecognised_allergens: z.array(z.string()), fish: z.string().optional() }),
+      sorted_by: z.string().optional(), note: z.string().optional(),
+      closest_options: z.array(z.object({ change: z.string(), restaurant_id: z.string(), restaurant: z.string(), dish: DishOut })).optional(), eligible_dish_count: z.number(), filtered_out: z.record(z.string(), z.number()),
       results: z.array(z.object({
         restaurant_id: z.string(), name: z.string(), cuisine: z.string(), rating: z.number(), price_band: z.number(), is_open: z.boolean(),
         distance_km: z.number(), dishes: z.array(DishOut),
       })), eta_is_simulated: z.literal(true), city_note: z.string().optional(),
     }),
-    run: async (ctx: Ctx, uid: string, a: { request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
+    run: async (ctx: Ctx, uid: string, a: { request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; sort_by?: "best" | "cheapest" | "fastest" | "top_rated"; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
       const r = await searchRestaurants(ctx.db, uid, {
         request_text: a.request_text, query: a.query, cuisine: a.cuisine, restaurant_id: a.restaurant_id, max_price_inr: a.max_price ?? a.max_price_inr,
         min_rating: a.min_rating, max_eta_minutes: a.max_eta_minutes, min_spice: a.min_spice, max_spice: a.max_spice,
-        exclude_allergens: a.exclude_allergens, diet: a.veg && a.diet !== "jain" ? "veg" : a.diet, limit: a.limit,
+        exclude_allergens: a.exclude_allergens, diet: a.veg && a.diet !== "jain" ? "veg" : a.diet, limit: a.limit, sort_by: a.sort_by,
       });
       const note = a.city && a.city.toLowerCase() !== r.city.toLowerCase() ? { city_note: `Ignored city "${a.city}": the user delivers to ${r.city}.` } : {};
       return { ...r, ...note };
@@ -166,7 +170,7 @@ const defs = [
   },
   {
     name: "place_order", title: "Place the order using a confirmation id", kind: "write", idempotent: false,
-    description: "Places the order. REQUIRES a valid, unexpired, unused `confirmation_id` from preview_order for the CURRENT cart. Must only be called after the human user explicitly approved that exact preview — possession of an id is not consent. If preview listed acknowledgements (high_value for totals above ₹2,000, default_budget), set the matching acknowledge_* flag only if the user explicitly agreed to it. Pass an `idempotency_key` to make retries safe. Payment and delivery are simulated.",
+    description: "Places the order. REQUIRES a valid, unexpired, unused `confirmation_id` from preview_order for the CURRENT cart. Must only be called after the human user explicitly approved that exact preview — possession of an id is not consent. If preview listed acknowledgements (high_value for totals above ₹2,000, default_budget), the first call is ALWAYS refused with ACKNOWLEDGEMENT_REQUIRED: ask the user, then call again with the matching acknowledge_* flag only if they explicitly agreed. When the assistant was connected by signing in, the flags are not enough: the refusal gives an `approval_url` where the user approves on the website, after which the same call succeeds. Pass an `idempotency_key` to make retries safe. Payment and delivery are simulated.",
     input: {
       confirmation_id: z.string().min(8).max(200), acknowledge_high_value: z.boolean().optional(),
       acknowledge_default_budget: z.boolean().optional(), idempotency_key: z.string().min(1).max(100).optional(),

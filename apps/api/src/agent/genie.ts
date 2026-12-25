@@ -213,6 +213,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         for (const x of (d.menu as { dish_id: string; name: string; price_inr: number }[])) state.seenDishes[x.dish_id] = { name: x.name, restaurantId: rest.restaurant_id, priceInr: x.price_inr };
       }
       if (name === "track_order" || name === "cancel_order" || name === "place_order") { lastOrder = d; state.lastOrderId = String(d.order_id); }
+      if (name === "place_order") state.justPlaced = true;
       if (name === "list_orders") { const o = (d.orders as Record<string, unknown>[])[0]; if (o) { lastOrder = o; state.lastOrderId = String(o.order_id); } }
     };
 
@@ -237,6 +238,13 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         else say(`I couldn't refresh the summary: ${pv.error.message} Nothing was ordered.`);
         return await finish();
       }
+
+      // A second "yes" after an order has nothing to approve. Left to a model it re-added the dish, and the next "yes" bought it again.
+      if (state.justPlaced && !state.pending && isPureApproval(userText)) {
+        route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
+        say(inUserLanguage(userText, "That order is already placed, so there is nothing more to approve. To order it again, say so.", "Woh order place ho chuka hai, approve karne ko aur kuch nahi hai. Dobara mangana ho to bolo.", "वह ऑर्डर हो चुका है, अब मंज़ूरी के लिए कुछ नहीं है। दोबारा मँगाना हो तो बताइए।")); return await finish();
+      }
+      state.justPlaced = false;
 
       // ============ deterministic gate: approval / decline (NO LLM involved) ============
       const gate = input.action ? (state.pending ? ({ kind: input.action } as const) : ({ kind: "none" } as const)) : approvalFor(userText, state, ctx.now());

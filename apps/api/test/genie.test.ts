@@ -105,6 +105,21 @@ describe("Genie: confirmation gate is deterministic code, not model behaviour", 
     expect(y.text).toMatch(/Order placed/);
     expect(await orderCount(u.userId)).toBe(1);
   });
+  it("a second 'yes' after the order buys nothing again, without asking a model", async () => {
+    fresh(); scriptOrder();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    const p = await turn(u.userId, { message: "order the masala dosa from R001" });
+    fresh(); llm.forbid = true;
+    await turn(u.userId, { conversationId: p.conv, message: "yes" });
+    for (const again of ["yes", "yes", "haan"]) {
+      const t = await turn(u.userId, { conversationId: p.conv, message: again });
+      expect(t.ev("preview")).toHaveLength(0);
+      expect(t.ev("order")).toHaveLength(0);
+      expect(t.text).toMatch(/already placed|ho chuka/);
+    }
+    expect(await orderCount(u.userId)).toBe(1);
+    expect((await viewCart(ctxRef.db, u.userId)).items).toHaveLength(0);
+  });
   it("'yes, but …' is a change request, not approval", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });

@@ -36,6 +36,8 @@ export const StateSchema = z.object({
   /** A picked dish waiting for a yes to replace another restaurant's cart. Nothing is removed without it. */
   swap: z.object({ dishId: z.string(), quantity: z.number().int().min(1).max(25), said: z.string() }).nullable().default(null),
   lastOrderId: z.string().nullable().default(null),
+  /** True until the person says something other than another "yes" after an order: a repeated yes never reorders. */
+  justPlaced: z.boolean().default(false),
   turn: z.number().int().default(0),
 });
 export type GenieState = z.infer<typeof StateSchema>;

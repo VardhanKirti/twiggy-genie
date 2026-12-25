@@ -2,9 +2,9 @@
 
 Scripted tool calls from the official MCP client against the real `/mcp` endpoint. This measures what the server allows; it does not measure how well a model chooses. Reproduce with `pnpm eval:mcp`.
 
-- run_at: 2026-12-25T17:31:24.212Z
-- commit: c1d6d38
-- uncommitted_changes: true
+- run_at: 2026-12-25T17:58:08.833Z
+- commit: a948876
+- uncommitted_changes: false
 - dataset_version: 0065382e2928
 - node: v24.22.3
 - database: PGlite (in-memory PostgreSQL)
@@ -12,8 +12,8 @@ Scripted tool calls from the official MCP client against the real `/mcp` endpoin
 - tasks: 20
 - passed: 20
 - avg_tool_calls: 2.6
-- tool_latency_ms_p50: 7.6
-- tool_latency_ms_p95: 47.4
+- tool_latency_ms_p50: 6.9
+- tool_latency_ms_p95: 46
 - model_cost_usd: 0
 
 | Area | Task | Result | Tool calls |

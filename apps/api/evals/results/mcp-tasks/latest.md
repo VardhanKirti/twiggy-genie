@@ -2,18 +2,18 @@
 
 Scripted tool calls from the official MCP client against the real `/mcp` endpoint. This measures what the server allows; it does not measure how well a model chooses. Reproduce with `pnpm eval:mcp`.
 
-- run_at: 2026-12-26T12:35:13.096Z
-- commit: 375f5d7
+- run_at: 2026-12-26T17:28:10.311Z
+- commit: 0c9c3f1
 - uncommitted_changes: false
 - dataset_version: 0065382e2928
 - node: v24.22.3
 - database: PGlite (in-memory PostgreSQL)
 - model: none: scripted tool calls
-- tasks: 33
-- passed: 33
-- avg_tool_calls: 3.3
-- tool_latency_ms_p50: 17.1
-- tool_latency_ms_p95: 101.5
+- tasks: 35
+- passed: 35
+- avg_tool_calls: 3.4
+- tool_latency_ms_p50: 21.5
+- tool_latency_ms_p95: 128.2
 - model_cost_usd: 0
 
 | Area | Task | Result | Tool calls |
@@ -40,6 +40,8 @@ Scripted tool calls from the official MCP client against the real `/mcp` endpoin
 | guardrails | Unknown safety fields fail before cart mutation | pass | 7 |
 | budget | A stated ₹300 limit refuses a dearer cart | pass | 2 |
 | budget | Above ₹2,000 the first place_order is refused even with the flags already set | pass | 3 |
+| confirmation | Flags alone cannot approve an over-limit retry | pass | 6 |
+| allergen | Severe allergy wording resolves to peanut without blocking the entire menu | pass | 4 |
 | budget | Going over the profile budget is never silent | pass | 3 |
 | confirmation | No order without a preview | pass | 1 |
 | confirmation | A confirmation id works once | pass | 4 |

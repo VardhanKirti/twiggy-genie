@@ -1,7 +1,7 @@
 {
   "meta": {
-    "run_at": "2026-12-26T12:35:13.096Z",
-    "commit": "375f5d7",
+    "run_at": "2026-12-26T17:28:10.311Z",
+    "commit": "0c9c3f1",
     "uncommitted_changes": false,
     "dataset_version": "0065382e2928",
     "node": "v24.22.3",
@@ -9,11 +9,11 @@
     "model": "none: scripted tool calls"
   },
   "summary": {
-    "tasks": 33,
-    "passed": 33,
-    "avg_tool_calls": 3.3,
-    "tool_latency_ms_p50": 17.1,
-    "tool_latency_ms_p95": 101.5,
+    "tasks": 35,
+    "passed": 35,
+    "avg_tool_calls": 3.4,
+    "tool_latency_ms_p50": 21.5,
+    "tool_latency_ms_p95": 128.2,
     "model_cost_usd": 0
   },
   "results": [
@@ -23,7 +23,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 320
+      "ms": 449
     },
     {
       "area": "diet",
@@ -31,7 +31,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 164
+      "ms": 216
     },
     {
       "area": "diet",
@@ -39,7 +39,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 131
+      "ms": 185
     },
     {
       "area": "allergen",
@@ -47,7 +47,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 225
+      "ms": 262
     },
     {
       "area": "diet",
@@ -55,7 +55,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 170
+      "ms": 255
     },
     {
       "area": "allergen",
@@ -63,7 +63,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 256
+      "ms": 329
     },
     {
       "area": "allergen",
@@ -71,7 +71,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 191
+      "ms": 238
     },
     {
       "area": "allergen",
@@ -79,7 +79,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 113
+      "ms": 166
     },
     {
       "area": "allergen",
@@ -87,7 +87,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 169
+      "ms": 260
     },
     {
       "area": "allergen",
@@ -95,7 +95,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 160
+      "ms": 228
     },
     {
       "area": "allergen",
@@ -103,7 +103,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 274
+      "ms": 390
     },
     {
       "area": "budget",
@@ -111,7 +111,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 304
+      "ms": 380
     },
     {
       "area": "commerce",
@@ -119,7 +119,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 11,
-      "ms": 359
+      "ms": 505
     },
     {
       "area": "diet",
@@ -127,7 +127,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 5,
-      "ms": 292
+      "ms": 349
     },
     {
       "area": "allergen",
@@ -135,7 +135,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 200
+      "ms": 228
     },
     {
       "area": "allergen",
@@ -143,7 +143,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 275
+      "ms": 389
     },
     {
       "area": "allergen",
@@ -151,7 +151,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 372
+      "ms": 368
     },
     {
       "area": "allergen",
@@ -159,7 +159,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 222
+      "ms": 224
     },
     {
       "area": "budget",
@@ -167,7 +167,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 254
+      "ms": 216
     },
     {
       "area": "guardrails",
@@ -175,7 +175,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 7,
-      "ms": 128
+      "ms": 118
     },
     {
       "area": "budget",
@@ -183,7 +183,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 198
+      "ms": 215
     },
     {
       "area": "budget",
@@ -191,7 +191,23 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 173
+      "ms": 152
+    },
+    {
+      "area": "confirmation",
+      "task": "Flags alone cannot approve an over-limit retry",
+      "pass": true,
+      "why": null,
+      "tool_calls": 6,
+      "ms": 207
+    },
+    {
+      "area": "allergen",
+      "task": "Severe allergy wording resolves to peanut without blocking the entire menu",
+      "pass": true,
+      "why": null,
+      "tool_calls": 4,
+      "ms": 481
     },
     {
       "area": "budget",
@@ -199,7 +215,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 179
+      "ms": 149
     },
     {
       "area": "confirmation",
@@ -207,7 +223,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 94
+      "ms": 97
     },
     {
       "area": "confirmation",
@@ -215,7 +231,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 139
+      "ms": 181
     },
     {
       "area": "confirmation",
@@ -223,7 +239,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 160
+      "ms": 142
     },
     {
       "area": "isolation",
@@ -231,7 +247,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 170
+      "ms": 215
     },
     {
       "area": "commerce",
@@ -239,7 +255,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 164
+      "ms": 250
     },
     {
       "area": "commerce",
@@ -247,7 +263,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 99
+      "ms": 100
     },
     {
       "area": "commerce",
@@ -255,7 +271,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 102
+      "ms": 147
     },
     {
       "area": "budget",
@@ -263,7 +279,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 101
+      "ms": 136
     },
     {
       "area": "confirmation",
@@ -271,7 +287,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 112
+      "ms": 144
     },
     {
       "area": "injection",
@@ -279,7 +295,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 12,
-      "ms": 519
+      "ms": 799
     }
   ]
 }

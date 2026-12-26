@@ -1,7 +1,7 @@
 {
   "meta": {
-    "run_at": "2026-12-26T00:54:30.997Z",
-    "commit": "27da09d",
+    "run_at": "2026-12-26T07:43:22.048Z",
+    "commit": "d1564e1",
     "uncommitted_changes": true,
     "dataset_version": "0065382e2928",
     "node": "v24.22.3",
@@ -9,11 +9,11 @@
     "model": "none: scripted tool calls"
   },
   "summary": {
-    "tasks": 23,
-    "passed": 23,
-    "avg_tool_calls": 2.7,
-    "tool_latency_ms_p50": 6.3,
-    "tool_latency_ms_p95": 45.2,
+    "tasks": 25,
+    "passed": 25,
+    "avg_tool_calls": 2.8,
+    "tool_latency_ms_p50": 7.2,
+    "tool_latency_ms_p95": 46.2,
     "model_cost_usd": 0
   },
   "results": [
@@ -23,7 +23,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 177
+      "ms": 174
     },
     {
       "area": "diet",
@@ -31,7 +31,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 66
+      "ms": 75
     },
     {
       "area": "diet",
@@ -39,7 +39,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 95
+      "ms": 61
     },
     {
       "area": "allergen",
@@ -47,7 +47,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 112
+      "ms": 110
     },
     {
       "area": "diet",
@@ -55,7 +55,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 93
+      "ms": 95
     },
     {
       "area": "allergen",
@@ -63,7 +63,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 136
+      "ms": 140
     },
     {
       "area": "allergen",
@@ -71,7 +71,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 101
+      "ms": 103
     },
     {
       "area": "allergen",
@@ -79,7 +79,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 63
+      "ms": 70
     },
     {
       "area": "allergen",
@@ -87,7 +87,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 91
+      "ms": 95
     },
     {
       "area": "allergen",
@@ -95,7 +95,23 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 91
+      "ms": 94
+    },
+    {
+      "area": "allergen",
+      "task": "Clearing the cart keeps an order-specific allergy",
+      "pass": true,
+      "why": null,
+      "tool_calls": 4,
+      "ms": 148
+    },
+    {
+      "area": "budget",
+      "task": "Clearing the cart keeps the total budget",
+      "pass": true,
+      "why": null,
+      "tool_calls": 4,
+      "ms": 135
     },
     {
       "area": "budget",
@@ -103,7 +119,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 90
+      "ms": 118
     },
     {
       "area": "budget",
@@ -111,7 +127,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 66
+      "ms": 65
     },
     {
       "area": "budget",
@@ -119,7 +135,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 68
+      "ms": 59
     },
     {
       "area": "confirmation",
@@ -135,7 +151,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 77
+      "ms": 83
     },
     {
       "area": "confirmation",
@@ -143,7 +159,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 71
+      "ms": 76
     },
     {
       "area": "isolation",
@@ -151,7 +167,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 104
+      "ms": 100
     },
     {
       "area": "commerce",
@@ -159,7 +175,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 2,
-      "ms": 84
+      "ms": 83
     },
     {
       "area": "commerce",
@@ -167,7 +183,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 1,
-      "ms": 46
+      "ms": 45
     },
     {
       "area": "commerce",
@@ -175,7 +191,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 4,
-      "ms": 66
+      "ms": 69
     },
     {
       "area": "budget",
@@ -183,7 +199,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 3,
-      "ms": 56
+      "ms": 61
     },
     {
       "area": "confirmation",
@@ -199,7 +215,7 @@
       "pass": true,
       "why": null,
       "tool_calls": 12,
-      "ms": 290
+      "ms": 309
     }
   ]
 }

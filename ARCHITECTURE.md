@@ -11,6 +11,28 @@ allergen, diet, consent, ownership or order state.
 `packages/core` pure policy, ETA and money · `apps/api` (Fastify: auth, OAuth, commerce, `/mcp` and its MCP Apps view, simulator, SSE, Drizzle schema and seed, Genie agent, evals) · `apps/web` (Next.js).
 
 
+## Data model
+
+[Drizzle schema](apps/api/src/db/schema.ts) · [Cart transactions](apps/api/src/services/cart.ts) · [Checkout](apps/api/src/services/checkout.ts)
+
+| Relationship | Invariant |
+|---|---|
+| `users` → `profiles`, `sessions`, `api_tokens` | One profile per user. Session and token hashes identify the owner. Evaluation users get separate identities. |
+| `restaurants` → `dishes` | Each dish belongs to one restaurant. Original catalogue IDs survive seeding. Prices use integer paise. |
+| `users` → `carts` → `cart_items` | One versioned cart per owner. Each line identifies a dish and quantity. The cart stores temporary safety rules and a total cap separately from profile defaults. |
+| `carts` → `confirmations` → `orders` | The confirmation binds the owner, version and snapshot hash. Checkout consumes it once. A unique user and idempotency-key pair prevents duplicate orders. |
+| `orders` → `order_items`, `order_events` | Order lines preserve checkout prices. Events record lifecycle transitions for tracking and recovery. |
+| `conversations` → `messages`, `agent_turns` | Conversation state holds references and pending review context. Tool traces and usage support evaluation. |
+| `group_orders` → `group_members`, `group_items` | Members contribute dishes. The host checks out through the ordinary cart after member policies pass. |
+
+## Trade-offs
+
+- **Consent over convenience.** Genie accepts whole-message affirmatives against a pending review. A question or hesitant emoji ends that approval exchange. Asking for a new summary takes another turn and prevents a later “yes” from acting on the earlier review.
+- **Sticky limits over implicit resets.** Emptying a cart keeps its exclusions, price ceilings and ETA. A restaurant switch cannot erase them. The signed-in web user can explicitly reset temporary limits with CSRF protection. MCP clients cannot call that operation.
+- **Live checks over cached checkout.** The server re-reads the profile, prices and availability under transaction locks. This costs database work on placement and protects against changes since preview.
+- **Shared tools over a shortcut.** Genie calls the same MCP endpoint as external clients. HTTP adds latency and exercises the same authentication, schema and policy checks.
+- **Reproducibility over production timing.** PGlite lets the evaluation suite start from a fresh database on a laptop. Its timings describe that environment. Production PostgreSQL uses database locks for concurrent turns.
+
 ## LLM roles and quotas (four free tiers, no paid provider)
 
 **What uses a model, and what does not.** Only Genie chat (`/api/genie/chat`) calls a language model. The MCP server, `/api/eval/token`,
@@ -66,4 +88,4 @@ Genie binds each approval to the turn that presented it. The web client sends `r
 
 The cart stores the delivery deadline alongside its temporary safety constraints. Each mutation, preview and placement computes the whole-cart ETA. The checkout snapshot includes the deadline. Restaurant changes use one version-checked transaction that validates the replacement before deleting the old items.
 
-The checkout transaction locks the owner profile and cart before validating the effective policy. Each cart carries the union of temporary allergens, the strictest selected diet and its lowest total budget cap. Clearing the cart starts a fresh request. Group finalization replaces the host cart in one transaction and records the group identity. Preview and placement recheck all group members. Native PostgreSQL uses a separate bounded connection pool for conversation advisory locks, leaving commerce connections available during a chat turn. PGlite uses the in-process turn queue.
+The checkout transaction locks the owner profile and cart before validating the effective policy. Each cart carries the union of temporary allergens, the strictest selected diet and its lowest total budget cap. Clearing dishes preserves the request. Successful checkout or a deliberate session-only reset releases temporary limits. Group finalization replaces the host cart in one transaction and records the group identity. Preview and placement recheck all group members. Native PostgreSQL uses a separate bounded connection pool for conversation advisory locks, leaving commerce connections available during a chat turn. PGlite uses the in-process turn queue.

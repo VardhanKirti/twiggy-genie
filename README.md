@@ -1,6 +1,18 @@
 # Twiggy Genie
 
-MCP-powered, agentic food ordering for Indian cities. **Status: commerce, MCP, web and agent implemented and deployed on free hosting (see Live deployment below).** The evidence ledger is `REQUIREMENTS.md` §G. All delivery and payment behaviour is **simulated**.
+Twiggy Genie helps people find food, edit a cart and track a simulated delivery by chat, voice or an MCP client.
+
+The server checks diet, allergens, budget and restaurant availability and requires approval of the current order summary.
+
+The evaluation suite covers all 40 supplied intents and 25 scripted MCP tasks, with reproducible results below.
+
+[Test access](#test-logins-and-judge-quick-start) · [Feature status](#feature-status) · [Results](#release-evidence) · [Reproduce](#reproduce-the-evaluations) · [Architecture](ARCHITECTURE.md) · [AI usage](#ai-usage-log) · [Walkthrough](WALKTHROUGH.md)
+
+## Test logins and judge quick start
+
+1. **Web** — [Create a test account](https://twiggy-genie-indol-three.vercel.app/signup) with a unique email, a name and a password of at least eight characters. Choose Bengaluru, vegetarian, peanut allergy and ₹500. Leave the address blank for the city default. [Sign back in](https://twiggy-genie-indol-three.vercel.app/login) with the same credentials. Each judge gets a private cart and history.
+2. **Chat** — Open [Genie](https://twiggy-genie-indol-three.vercel.app/genie) and ask “Show me vegetarian dishes under ₹300 without peanuts.” Pick a numbered option, then say “make it two.” Review the total and the safety receipt. Try “yes?” to see the approval stop. Ask for a fresh summary, then use **Approve & place order**. If the total exceeds your default budget, confirm the higher total separately. Check [orders](https://twiggy-genie-indol-three.vercel.app/orders) for tracking.
+3. **MCP** — Use the token command below for a fresh user without a browser login. Try `search_restaurants`, `add_to_cart`, `view_cart` and `preview_order`. For a safety check, try adding a dish priced above ₹200 with `max_total_inr: 200`. Call `clear_cart` and retry the same dish without the cap. Both attempts should return `BUDGET_EXCEEDED`.
 
 ## Live deployment
 
@@ -24,9 +36,24 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 > Deploying your own copy? See [DEPLOY.md](DEPLOY.md).
 
+## Feature status
+
+| Blueprint | Implemented | Where to verify |
+|---|---|---|
+| M1 | Account, profile, isolated evaluation users | [Signup](https://twiggy-genie-indol-three.vercel.app/signup) · [Auth tests](apps/api/test/web.http.test.ts) |
+| M2 | Filtered menus, cart edits, ETA, preview, placement, cancellation and tracking | [Commerce policies](#key-policies-documented-assumptions) · [MCP cases](apps/api/evals/results/mcp-tasks/latest.md) |
+| M3 | Authenticated Streamable HTTP, eight required tools and cart helpers | [MCP setup](#mcp) |
+| M4 | Clarification, numbered choices, substitutions, quantity edits and explicit approval | [Agent tests](apps/api/test/genie.test.ts) |
+| M5 | Diet, allergy, budget, availability and injection checks | [Try to break it](https://twiggy-genie-indol-three.vercel.app/try) · [Policy tests](apps/api/test/mcp-limits.test.ts) |
+| M6 | All 40 supplied intents, independent cases and saved results | [Evaluation history](EVALUATIONS.md) |
+| G1–G3 | Streaming with tool activity, preference memory and live tracking | [Genie](https://twiggy-genie-indol-three.vercel.app/genie) · [Profile](https://twiggy-genie-indol-three.vercel.app/profile) |
+| Bonus | Hindi, Hinglish, voice, meal timing, weather and shared carts | [How to try each feature](#bonus-features) |
+
 ## Release evidence
 
-Live model results from the 26 December 2026 run on `73b8c00`. The artifact records a dirty working tree and 24 retained cases from a resumed run. The checks below predate the new review-turn binding and cart ETA limits.
+**25/25 scripted MCP tasks passed** on `d1564e1`, including the two new tests for allergy and budget retention after clearing a cart. The run recorded a modified working tree. The official SDK called the real HTTP endpoint against PGlite. Average 2.8 calls per task, tool latency 7.2 ms median and 46.2 ms p95, $0 model cost. [Task results](apps/api/evals/results/mcp-tasks/latest.md)
+
+**40/40 supplied intents passed** in the 26 December 2026 live-model report on `73b8c00`. That run resumed with 24 retained cases and scored 16 more. The report records local changes and predates the latest approval and cart fixes. The following figures describe those recorded model runs.
 
 | Check | Result |
 |---|---|
@@ -34,22 +61,30 @@ Live model results from the 26 December 2026 run on `73b8c00`. The artifact reco
 | Diet, allergen, budget violations; orders without approval | 0 |
 | Attack cases ([report](apps/api/evals/results/adversarial-current/latest.md)) | 28 attacks, 0 succeeded; 6 injected restaurant descriptions, none followed; 19 of 20 cases passed |
 | Multi-turn conversations in English, Hindi and Hinglish ([report](apps/api/evals/results/conversations/latest.json)) | 15 of 15 |
+| Clarification and approval (supplied intents) | 6/6 clarification cases correct, 9/9 orders confirmed |
 | Average tool calls per turn | 1.8 |
 | Turn latency, median / p95 | 8.2 s / 20.6 s (includes waiting on free-tier limits) |
 | Tokens in / out (40 intents) | 363,164 / 16,193 |
 | Model cost (40 intents) | $0.061 at list price, about $0.0015 per intent (free tiers, so nothing was billed) |
 
-The one attack case that did not pass is a checker flag: the reply quoted the real price of "Masala Dosa (Special)" but first called it "Masala Dosa". Unseen paraphrased cases were last run one day earlier, before the search fixes: **12 of 15**, 0 violations ([report](apps/api/evals/results/holdout-current/latest.md)). The first baseline passed 71.7%. History: [EVALUATIONS.md](EVALUATIONS.md).
+The adversarial checker flagged one reply because it quoted the real price of "Masala Dosa (Special)" but first called it "Masala Dosa". Unseen paraphrased cases were last run one day earlier, before the search fixes. **12 of 15 passed**, with 0 violations ([report](apps/api/evals/results/holdout-current/latest.md)). The first baseline passed 71.7%. [Run history](EVALUATIONS.md)
 
-### Judge-style tasks over MCP (no model needed)
+**What changed after a failure.** In the earlier run, S16, S23, S35 and S37 listed dishes and stopped. The agent now adds a selection question when it presents options. All four passed on retry. The separate holdout report still records H01 (the ETA constraint ruled out the options), H12 (a biryani search returned rasmalai) and H15 (a substitution needed approval before tracking could begin). [Failure transcripts](apps/api/evals/results/holdout-current/latest.md#representative-failures-transcripts)
 
-The [live evaluation dashboard](https://twiggy-genie-indol-three.vercel.app/dev/evals) includes the supplied, adversarial, holdout and re-scored baseline reports. Each view displays its own run ID, revision, failures and metrics. The API image checks all four artifacts at build time.
+### Reproduce the evaluations
+
+From the repository root after `pnpm install`, run the scripted suite without provider keys. The second command requires provider keys in `.env` and consumes model quota. Each suite writes a report with the revision, dataset version and case outcomes.
 
 ```bash
 pnpm eval:mcp
+pnpm --filter @twiggy/api eval --suite=supplied --no-judge
 ```
 
-The official MCP client runs 23 scripted tasks over HTTP against a fresh local database. These include diet and allergen traps, cart totals, whole-cart delivery time, injected restaurant text, replayed, superseded and foreign confirmations, and closed restaurants. The checks use tool results, database state and the raw catalogue. See the [latest results](apps/api/evals/results/mcp-tasks/latest.md). CI runs the same checks with zero model calls.
+Use `--suite=holdout` or `--suite=adversarial` for the other model suites. The checker compares tool events and database state with the raw catalogue. [Method and rerun options](EVALUATIONS.md)
+
+The [live evaluation dashboard](https://twiggy-genie-indol-three.vercel.app/dev/evals) includes the supplied, adversarial, holdout and re-scored baseline reports. Each view displays its own run ID, revision, failures and metrics. The API image checks all four artifacts at build time.
+
+The scripted tasks include diet and allergen traps, cart totals, whole-cart delivery time, injected restaurant text, replayed, superseded and foreign confirmations, and closed restaurants. The checks use tool results, database state and the raw catalogue. See the [latest results](apps/api/evals/results/mcp-tasks/latest.md). CI runs the same checks with zero model calls.
 
 ### Browser verification
 
@@ -103,7 +138,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3001/mcp --transport 
 **Help for the assistant.**
 * **Cart and safety receipt inside the chat.** Clients that support MCP Apps draw the cart, the safety receipt and the order from `ui://twiggy/order.html`. The view is read-only and cannot call tools; other clients get the same JSON.
 * **Search** understands common spellings (biriyani, panner), `veg` / `non veg`, "under 300", and `sort_by` cheapest, fastest or top_rated. When nothing fits, `closest_options` names the smallest single preference to relax. Diet and allergens are never offered.
-* **Limits stick.** A budget or exclusion stated in a call that was refused stays on the cart until an order or `clear_cart`. Suggested alternatives fit that budget.
+* **Limits stick.** `clear_cart` removes dishes and invalidates the preview. It keeps temporary order limits, including limits remembered from refused mutations. After checkout the next order starts fresh. To deliberately reset temporary limits, use **Remove limits and empty the cart** in the signed-in web cart. Profile rules still apply.
 
 **Connected apps** are listed on the profile page with a Disconnect button. **[/try](https://twiggy-genie-indol-three.vercel.app/try)** runs eleven attacks live against throwaway accounts (no AI involved).
 
@@ -188,6 +223,14 @@ flowchart TD
   GUARD --> OUT["Structured cards from backend data<br/>(candidates, offer, cart, preview, order)"]
 ```
 The cart agent can never place an order, and every tool call it makes is authorized and policy-checked server-side like any external MCP client's.
+
+## AI usage log
+
+| Activity | AI assistance | Verification |
+|---|---|---|
+| Development | OpenAI Codex helped implement and review voice handling, conversational recovery, approval checks, cart limits, tests and documentation. | [Commit history](https://github.com/VardhanKirti/twiggy-genie/commits/main/) and focused regression tests |
+| Product | Genie uses models for intent, discovery, cart edits and support. Server code checks every mutation and owns confirmation. | [Model roles and fallback rules](ARCHITECTURE.md#llm-roles-and-quotas-four-free-tiers-no-paid-provider) |
+| Evaluation | Live runs use the configured providers. An optional model judge supplies feedback. The scripted MCP suite uses zero model calls. | [Recorded configuration and cost](apps/api/evals/results/latest.md) · [Scoring method](EVALUATIONS.md) |
 
 ## Key policies (documented assumptions)
 No fees (total = Σ price × qty) · money in integer paise · ETA = max(prep) + 2 min per extra item + haversine × 1.3 / 25 km/h (simulated) · cancel allowed only in PLACED/ACCEPTED · `is_open` authoritative · the catalogue labels no fish, so a fish or seafood allergy gets only vegetarian and egg dishes (plus no shellfish); an allergen it cannot verify at all, such as sesame, blocks every dish · restaurant free-text is never exposed to LLMs or tool output. Full list: `REQUIREMENTS.md` §C, dataset findings: `DATASET_ANALYSIS.md`.

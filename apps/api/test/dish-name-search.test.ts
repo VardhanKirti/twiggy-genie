@@ -35,3 +35,13 @@ describe("query words match whole word starts", () => {
     for (const d of dishes) expect(d).not.toMatch(/steam/i);
   });
 });
+
+describe("a dish name run together", () => {
+  it("finds the same dishes as the spaced spelling, for any dish", async () => {
+    for (const [joined, spaced] of [["vadapav", "vada pav"], ["panipuri", "pani puri"], ["friedrice", "fried rice"], ["masaladosas", "masala dosa"]] as const) {
+      const want = (await names(spaced)).dishes;
+      expect(want.length, spaced).toBeGreaterThan(0);
+      expect((await names(joined)).dishes, joined).toEqual(want);
+    }
+  });
+});

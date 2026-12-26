@@ -60,10 +60,10 @@ export function asksToCancel(text: string): boolean {
 
 /** "add a chicken biryani" names something to put in the cart; models sometimes only listed options for it. */
 export const asksToAdd = (text: string): boolean =>
-  !onlyBrowsing(text) && /^\s*(?:please )?(?:add|order|get me)\b|\b(?:mangao|mangwao|add karo|add kar do|order karo|order kar do)\b|ऐड कर|मंगाओ|ऑर्डर कर/i.test(text);
+  !onlyBrowsing(text) && /^\s*(?:please )?(?:add|order|get me)\b|\b(?:mangao|mangwao|add karo|add kar do|order karo|order kar do)\b|ऐड कर|मंगाओ|[ऑआ]र्डर कर/i.test(text);
 
 /** "order it", "add kar do": says to go ahead without saying with what. */
-export const goAheadWithoutSaying = (text: string): boolean => /^(?:(?:order|add)(?: it| this| that)?(?: karo| kar do)?|(?:place (?:the |my )?order|checkout|check out)|जोड़ दो|ऑर्डर कर दो)$/u.test(words(text).filter((w) => !SOFT.has(w)).join(" "));
+export const goAheadWithoutSaying = (text: string): boolean => /^(?:(?:order|add)(?: it| this| that)?(?: karo| kar do)?|(?:place (?:the |my )?order|checkout|check out)|जोड़ दो|[ऑआ]र्डर कर दो)$/u.test(words(text).filter((w) => !SOFT.has(w)).join(" "));
 
 const ABOUT_ORDER = new Set(("it that this my the order please yes kar do karo isko ise usko mera " +
   "इसे इसको उसे ये यह मेरा ऑर्डर आर्डर कर दो करो हाँ हां जी haan han ji").split(" "));

@@ -106,12 +106,28 @@ function dishNames(db: Db) {
 }
 
 /**
+ * "vadapav", "panipuri", "friedrice": words typed or heard as one are split back into the menu's spelling. The pairs come
+ * from the catalogue's own dish names, so every dish is covered without a list to maintain.
+ */
+export function splitJoined(text: string, names: readonly { name: string }[]): string {
+  const joined = new Map<string, string>();
+  for (const { name } of names) {
+    const words = tokens(name.replace(/\([^)]*\)/g, " "));
+    for (let from = 0; from < words.length; from++)
+      for (let to = from + 2; to <= words.length; to++) joined.set(words.slice(from, to).join(""), words.slice(from, to).join(" "));
+  }
+  return text.replace(/[\p{L}\p{N}]+/gu, (w) => joined.get(w.toLowerCase()) ?? joined.get(w.toLowerCase().replace(/s$/, "")) ?? w);
+}
+
+/**
  * Discovery. Policy eligibility is applied FIRST and unconditionally; only eligible dishes are
  * ever ranked or returned. `filtered_out` explains (by count) what was removed so callers can be honest.
  */
-export async function searchRestaurants(db: Db, userId: string, p: SearchParams) {
+export async function searchRestaurants(db: Db, userId: string, input: SearchParams) {
+  const catalogueNames = input.request_text || input.query ? await dishNames(db) : [];
+  const split = (s: string | undefined) => (s ? splitJoined(s, catalogueNames) : s);
+  const p: SearchParams = { ...input, query: split(input.query), request_text: split(input.request_text) };
   const request = " " + tokens(p.request_text ?? "").join(" ") + " ";
-  const catalogueNames = p.request_text || p.query ? await dishNames(db) : [];
   const names = p.request_text ? catalogueNames : [];
   const namedDishes = [...new Set(names.map(({ name }) => name.replace(/\s*\([^)]*\)$/, "").trim())
     .filter(name => request.includes(" " + tokens(name).join(" ") + " ")))];

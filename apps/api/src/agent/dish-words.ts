@@ -8,7 +8,7 @@ const WORDS: Record<string, string> = Object.fromEntries(Object.entries({
   vada: "वड़ा वडा बड़ा wada", pav: "पाव", bhaji: "भाजी", dal: "दाल daal", makhani: "मखनी", butter: "बटर मक्खन makkhan", mutton: "मटन gosht गोश्त", prawn: "झींगा प्रॉन jhinga", crab: "केकड़ा क्रैब kekda",
   curry: "करी", veg: "वेज", thali: "थाली", noodles: "नूडल्स noodle", paratha: "पराठा पराँठा parantha", aloo: "आलू alu", chole: "छोले chhole", bhature: "भटूरे भठूरे bhatura", pani: "पानी", puri: "पूरी पुरी poori",
   bhel: "भेल", upma: "उपमा", rava: "रवा", khichdi: "खिचड़ी khichadi", jeera: "जीरा zeera", lemon: "लेमन नींबू nimbu", gulab: "गुलाब", jamun: "जामुन", rasmalai: "रसमलाई rasmalayi",
-  roll: "रोल", dabeli: "दाबेली", salad: "सलाद", tikka: "टिक्का", manchurian: "मंचूरियन", brownie: "ब्राउनी", custard: "कस्टर्ड",
+  roll: "रोल", dabeli: "दाबेली", salad: "सलाद", tikka: "टिक्का", manchurian: "मंचूरियन", brownie: "ब्राउनी", combo: "कोंबो कॉम्बो कोम्बो कंबो", custard: "कस्टर्ड",
 }).flatMap(([english, spoken]) => spoken.split(" ").map((w) => [w, english])));
 
 export const toMenuWords = (text: string): string =>

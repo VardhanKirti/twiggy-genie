@@ -29,6 +29,8 @@ export const StateSchema = z.object({
   seenDishes: z.record(z.string(), z.object({ name: z.string(), restaurantId: z.string(), priceInr: z.number() })).default({}),
   seenRestaurants: z.record(z.string(), z.string()).default({}),
   focusDishIds: z.array(z.string()).default([]),
+  /** Dishes the user has actually seen, oldest first. */
+  shown: z.array(z.string()).default([]),
   pending: PendingSchema.nullable().default(null),
   /** A closest-safe alternative Genie has OFFERED but not added. Only a whole-message "yes" next turn accepts it. */
   offer: z.object({ dishId: z.string(), quantity: z.number().int().min(1).max(25), requested: z.string().nullable() }).nullable().default(null),

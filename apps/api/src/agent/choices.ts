@@ -1,4 +1,4 @@
-import { foodWords } from "./dish-words.js";
+import { foodWords, toMenuWords } from "./dish-words.js";
 
 /**
  * "I want fish" has many good answers, so Genie shows them and waits instead of choosing for the user.
@@ -23,7 +23,7 @@ export function pickOptions(results: Found, query: string, maxPriceInr: number):
   const perRestaurant = results.map((r) => {
     const seen = new Set<string>();
     return (r.dishes ?? [])
-      .filter((d) => d.price_inr <= maxPriceInr && words.every((w) => d.name.toLowerCase().includes(w)))
+      .filter((d) => d.price_inr <= maxPriceInr && words.every((w) => d.name.toLowerCase().includes(w) || d.name.toLowerCase().replace(/ /g, "").includes(w)))
       .sort((a, b) => b.rating - a.rating || a.price_inr - b.price_inr)
       .filter((d) => !seen.has(d.name) && !!seen.add(d.name))
       .map((d) => ({ dish_id: d.dish_id, name: d.name, restaurant: r.name, price_inr: d.price_inr, rating: d.rating, eta_minutes: d.eta_minutes }));
@@ -71,4 +71,30 @@ export function wantsSwap(text: string, dishName: string): boolean {
   if (!/\b(new|naya|nayi|replace|clear|empty|hata\w*|khali)\b|नया|नए|नई|खाली|हटा|साफ|बदल/i.test(text)) return false;
   const dish = dishName.toLowerCase();
   return foodWords(text).every((w) => dish.includes(w));
+}
+
+const ORDERING = /\b(?:order|add|mangao|mangwao|chahiye)\b|[ऑआ]र्डर|ऐड|एड|मंगा|चाहिए/i;
+/** Words an order can carry without changing what is ordered. Counts above one and every negation are deliberately absent. */
+const ORDER_WORDS = new Set(("ok okay acha accha a an the one ek from at se ka ki ke order add kar karo please pls me i want get mujhe chahiye mangao mangwao wala wali " +
+  "अच्छा ठीक तो एक से का की के वाला वाली आर्डर ऑर्डर ऐड एड कर करो कीजिए प्लीज़ मुझे चाहिए मंगाओ").split(" "));
+const NEGATION = /^(?:no|not|dont|without|nahi|nahin|mat|bina|नहीं|नही|मत|बिना)$/u;
+
+/**
+ * "one biryani combo from Chaat Corner 44, order it": a dish already shown, named with its kitchen's number.
+ * Speech recognition mangles kitchen names across scripts, so the number identifies the kitchen among those shown.
+ * Anything else in the sentence (a limit, a count, a negation, an unknown food) returns null and is read normally.
+ */
+export function namedPick(text: string, dishes: Record<string, { name: string; restaurantId: string }>, restaurants: Record<string, string>): string | null {
+  if (!ORDERING.test(text)) return null;
+  const words = toMenuWords(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const kitchens = words.flatMap((w, at) => Object.entries(restaurants).filter(([, name]) => name.endsWith(` ${w}`)).map(([id]) => ({ id, at })));
+  if (kitchens.length !== 1) return null;
+  const { id, at } = kitchens[0]!;
+  const food = new Set(foodWords(text));
+  // Up to two words before the number are the kitchen's name, however they were heard.
+  const rest = words.filter((w, i) => i !== at && !(i >= at - 2 && i < at && !food.has(w) && !ORDER_WORDS.has(w) && !NEGATION.test(w)));
+  // "kar do" ends an order; "do biryani" asks for two.
+  if (!food.size || !rest.every((w, i) => food.has(w) || ORDER_WORDS.has(w) || ((w === "do" || w === "दो") && /^(?:kar|add|order|कर)$/u.test(rest[i - 1] ?? "")))) return null;
+  const hits = Object.entries(dishes).filter(([, d]) => d.restaurantId === id && [...food].every((w) => d.name.toLowerCase().includes(w)));
+  return hits.length === 1 ? hits[0]![0] : null;
 }

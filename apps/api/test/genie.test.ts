@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { ModelMessage } from "ai";
 import { buildApp } from "../src/http/app.js";
 import { getHistory, runTurn, type GenieDeps, type GenieEvent } from "../src/agent/genie.js";
 import type { LlmClient, Role, StepResult, ToolDef, UsageEntry } from "../src/agent/llm.js";
-import { conversations, orders, restaurants } from "../src/db/schema.js";
+import { conversations, dishes, orders, restaurants } from "../src/db/schema.js";
 import { mutateCart, viewCart } from "../src/services/cart.js";
 import { placeOrder, previewOrder } from "../src/services/checkout.js";
 import { getProfile, updateProfile } from "../src/services/profile.js";
@@ -16,7 +16,7 @@ import { evalUser, findDish, harness } from "./helpers.js";
 /** Scripted LLM: every call is answered by the test, so behaviour is deterministic and key-free. */
 class ScriptedLlm implements LlmClient {
   calls: { role: Role; kind: "step" | "object"; prompt: string; data: string; tools: string[] }[] = [];
-  router: (prompt: string) => unknown = () => ({ route: "other", question: null, wants_cancel: false, reset_constraints: false, quantity: null, budget_is_total: null, constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null } });
+  router: (prompt: string) => unknown = () => ({ pick: null, route: "other", question: null, wants_cancel: false, reset_constraints: false, quantity: null, budget_is_total: null, constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null } });
   steps: ((req: { role: Role; messages: ModelMessage[]; tools: ToolDef[] }) => Partial<StepResult>)[] = [];
   forbid = false;
   ledger(): UsageEntry[] { return []; }
@@ -37,7 +37,7 @@ class ScriptedLlm implements LlmClient {
   }
 }
 const call = (name: string, input: Record<string, unknown> = {}, id = `c_${name}_${Math.random().toString(36).slice(2, 7)}`) => ({ id, name, input });
-const route = (route: string, extra: Record<string, unknown> = {}) => ({ route, question: null, wants_cancel: false, reset_constraints: false, quantity: null, budget_is_total: null, constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null }, ...extra });
+const route = (route: string, extra: Record<string, unknown> = {}) => ({ route, pick: null, question: null, wants_cancel: false, reset_constraints: false, quantity: null, budget_is_total: null, constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null }, ...extra });
 
 let app: FastifyInstance; let deps: GenieDeps; let llm: ScriptedLlm; let ctxRef: Awaited<ReturnType<typeof harness>>["ctx"]; let advance: (sec: number) => void;
 beforeAll(async () => {
@@ -745,5 +745,61 @@ describe("Genie: a restaurant that does not deliver here", () => {
     expect(r.text).toContain("Spice House 7 doesn't deliver to your city");
     expect(r.ev("preview")).toHaveLength(0);
     expect(await orderCount(u.userId)).toBe(0);
+  });
+});
+
+describe("Genie: a spoken Hindi chat that went wrong on the live site", () => {
+  const nothing = { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: null };
+
+  it("orders the listed combo named by kitchen, even after another question in between", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", { constraints: { ...nothing, query: "egg biryani combo" } });
+    const listed = await turn(u.userId, { message: "एग बिरयानी कोंबो चाहिए" });
+    const ids = listed.ev("choices")[0]!.dish_ids;
+    const names = await ctxRef.db.select({ id: restaurants.id, name: restaurants.name }).from(restaurants);
+    const want = (await ctxRef.db.select().from(dishes).where(inArray(dishes.id, ids))).find((d) => names.find((r) => r.id === d.restaurantId)!.name === "Chaat Corner 44")!;
+    expect(want.name).toBe("Egg Biryani (Combo)");
+
+    // An unrelated question consumes the numbered list.
+    fresh();
+    llm.router = () => route("browse", { constraints: { ...nothing, query: "noodles" } });
+    llm.steps = [
+      () => ({ toolCalls: [call("search_restaurants", { query: "noodles", limit: 5 })] }),
+      () => ({ toolCalls: [call("submit_shortlist", { picks: [], message_to_user: "Egg noodles cost ₹9999." })] }),
+    ];
+    const noodles = await turn(u.userId, { conversationId: listed.conv, message: "एग नूडल्स अवेलेबल है क्या" });
+    expect(noodles.text).toContain("egg noodles");
+    expect(noodles.text).toMatch(/नहीं मिली/);
+
+    fresh(); llm.forbid = true;
+    const pick = await turn(u.userId, { conversationId: listed.conv, message: "अच्छा एक बिरयानी कोंबो चार्ट कॉर्नर 44 से आर्डर कर दो" });
+    expect((pick.ev("preview")[0]!.preview as { items: { dish_id: string; quantity: number }[] }).items).toMatchObject([{ dish_id: want.id, quantity: 1 }]);
+    expect(await orderCount(u.userId)).toBe(0);
+  });
+
+  it("adds whichever shown dish the model says was meant, and nothing it did not show", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", { constraints: { ...nothing, query: "egg biryani" } });
+    const listed = await turn(u.userId, { message: "egg biryani" });
+    const ids = listed.ev("choices")[0]!.dish_ids;
+    fresh(); llm.router = (prompt) => { expect(prompt).toContain("Dishes already shown"); return route("order", { pick: 2 }); };
+    const t = await turn(u.userId, { conversationId: listed.conv, message: "usko pakad lo jo beech wali jagah se tha" });
+    expect((t.ev("preview")[0]!.preview as { items: { dish_id: string }[] }).items.map((i) => i.dish_id)).toEqual([ids[1]]);
+    fresh(); llm.router = () => route("order", { pick: 99 });
+    llm.steps = [() => ({ toolCalls: [call("submit_shortlist", { picks: [], message_to_user: "Nothing." })] })];
+    const bogus = await turn(u.userId, { conversationId: listed.conv, message: "woh wala jo pehle tha na bhai" });
+    expect(bogus.ev("preview")).toHaveLength(0);
+    expect(await orderCount(u.userId)).toBe(0);
+  });
+
+  it("asks its clarifying question in Hindi when spoken to in Hindi", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("clarify", { question: "What cuisine would you prefer?" });
+    const t = await turn(u.userId, { message: "थक गया हूं और आई वांट टू ईट समथिंग प्रोटीन" });
+    expect(t.text).toMatch(/[\u0900-\u097f]/);
+    expect(t.text).not.toContain("cuisine");
   });
 });

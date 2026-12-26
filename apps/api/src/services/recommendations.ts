@@ -38,17 +38,17 @@ export interface Weather { source: string; observed_at: string; temperature_c: n
 export interface WeatherProvider { current(city: string, lat: number, lng: number): Promise<Weather | null> }
 
 const RAIN_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]);
-/** Open-Meteo (https://open-meteo.com): free, no key. Only a city-centre coordinate leaves the server. 15-minute cache, 2.5 s timeout. */
+/** Open-Meteo (https://open-meteo.com): free, no key. Only a city-centre coordinate leaves the server. 15-minute success cache and short failure cache. */
 export function openMeteo(fetchImpl: typeof fetch = fetch, nowMs: () => number = Date.now): WeatherProvider {
   const cache = new Map<string, { at: number; w: Weather | null }>();
   return {
     async current(city, lat, lng) {
       const hit = cache.get(city);
-      if (hit && nowMs() - hit.at < 15 * 60_000) return hit.w;
+      if (hit && nowMs() - hit.at < (hit.w ? 15 * 60_000 : 30_000)) return hit.w;
       let w: Weather | null = null;
       try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lng.toFixed(2)}&current=temperature_2m,precipitation,weather_code&timezone=auto`;
-        const res = await fetchImpl(url, { signal: AbortSignal.timeout(2500) });
+        const res = await fetchImpl(url, { signal: AbortSignal.timeout(4500) });
         if (res.ok) {
           const j = (await res.json()) as { current?: { time?: string; temperature_2m?: number; precipitation?: number; weather_code?: number } };
           const c = j.current;
@@ -56,10 +56,32 @@ export function openMeteo(fetchImpl: typeof fetch = fetch, nowMs: () => number =
             w = { source: "Open-Meteo", observed_at: c.time ?? new Date(nowMs()).toISOString(), temperature_c: c.temperature_2m, precipitation_mm: c.precipitation, raining: c.precipitation > 0.1 || RAIN_CODES.has(c.weather_code ?? -1) };
         }
       } catch { w = null; }
-      cache.set(city, { at: nowMs(), w: w });
+      if (!w) w = await forecastFallback(fetchImpl, lat, lng, nowMs());
+      cache.set(city, { at: nowMs(), w });
       return w;
     },
   };
+}
+
+/** Nearby forecast, explicitly labelled as such. Never use an old observation or make up a temperature. */
+async function forecastFallback(fetchImpl: typeof fetch, lat: number, lng: number, now: number): Promise<Weather | null> {
+  try {
+    const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${lat.toFixed(2)}&lon=${lng.toFixed(2)}`;
+    const res = await fetchImpl(url, {
+      headers: { "User-Agent": "TwiggyGenie/1.0 https://github.com/VardhanKirti/twiggy-genie" },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { properties?: { timeseries?: Array<{
+      time: string;
+      data: { instant: { details: { air_temperature: number } }; next_1_hours?: { details: { precipitation_amount: number } } };
+    }> } };
+    const point = data.properties?.timeseries?.find(p => Math.abs(Date.parse(p.time) - now) <= 3600_000);
+    const temp = point?.data.instant.details.air_temperature;
+    const rain = point?.data.next_1_hours?.details.precipitation_amount;
+    if (!point || typeof temp !== "number" || !Number.isFinite(temp) || typeof rain !== "number" || !Number.isFinite(rain) || rain < 0) return null;
+    return { source: "MET Norway forecast", observed_at: point.time, temperature_c: temp, precipitation_mm: rain, raining: rain > 0.1 };
+  } catch { return null; }
 }
 
 export type Mood = "rainy" | "hot" | "cool" | "mild";

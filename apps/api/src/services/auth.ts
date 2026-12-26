@@ -126,9 +126,9 @@ export async function revokeToken(ctx: Ctx, token: string): Promise<void> {
   await ctx.db.update(apiTokens).set({ revokedAt: ctx.now() }).where(eq(apiTokens.tokenHash, sha256(token)));
 }
 /** True for a token a person's assistant got through OAuth sign-in. */
-export async function isOAuthToken(ctx: Ctx, token: string): Promise<boolean> {
+export async function bearerKind(ctx: Ctx, token: string) {
   const [t] = await ctx.db.select({ kind: apiTokens.kind }).from(apiTokens).where(eq(apiTokens.tokenHash, sha256(token))).limit(1);
-  return t?.kind === "oauth";
+  return t?.kind;
 }
 /** Identity is ONLY ever derived from here — never from a tool argument or request field. */
 export async function userFromBearer(ctx: Ctx, token: string, opts: { oauth?: boolean } = {}): Promise<string | null> {

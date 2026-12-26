@@ -193,6 +193,22 @@ describe("Genie: confirmation gate is deterministic code, not model behaviour", 
     expect(p.ev("preview")).toHaveLength(0);
     expect(p.ev("cart")[0]!.cart).toMatchObject({ items: [] });
   });
+  it("does not turn questions into edits, choices or cancellations", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    const p = await turn(u.userId, { message: "order the masala dosa from R001" });
+    fresh();
+    llm.forbid = true;
+    for (const message of ["make it two?", "second one?", "cancel my order?", "दूसरा वाला कर दो?", "remove it?"]) {
+      const reply = await turn(u.userId, { conversationId: p.conv, message });
+      expect(reply.ev("route")[0]?.route).toBe("clarify");
+      expect(reply.ev("tool")).toHaveLength(0);
+    }
+    expect((await viewCart(ctxRef.db, u.userId)).items[0]?.quantity).toBe(1);
+    expect(llm.calls).toHaveLength(0);
+  });
+
   it("ends the approval exchange on a doubtful reply without calling a model or placing an order", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
@@ -327,6 +343,16 @@ describe("Genie: clarification, grounding and isolation", () => {
     await expect(turn(b.userId, { conversationId: t.conv, message: "hello" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     const [row] = await ctxRef.db.select().from(conversations).where(eq(conversations.id, t.conv));
     expect(row!.userId).toBe(a.userId);
+  });
+  it("offers safe menu choices without mutating the cart when the router hits quota", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 500 });
+    llm.router = () => { throw new Error("provider quota exhausted"); };
+    const result = await turn(u.userId, { message: "show me dosa under 300 no peanuts" });
+    expect(result.ev("candidates")).toHaveLength(1);
+    expect(result.ev("tool").map(t => t.name)).not.toContain("add_to_cart");
+    expect((await viewCart(ctxRef.db, u.userId)).items).toEqual([]);
+    expect(await orderCount(u.userId)).toBe(0);
   });
   it("model/router failure degrades honestly: no order, cart preserved", async () => {
     fresh();

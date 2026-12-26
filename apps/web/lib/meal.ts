@@ -21,6 +21,11 @@ export const mealQuery = (m: Meal) => ({ queryKey: ["meals", m], staleTime: 5 * 
 
 export function weatherWords(w: NowPicks["weather"] | undefined): { adjective: string; line: string | null } {
   if (!w?.available) return { adjective: "lovely", line: null };
+  if (w.source === "MET Norway forecast") {
+    if (w.raining) return { adjective: "lovely", line: "Rain is forecast, so warm dishes come first." };
+    if (w.mood === "hot") return { adjective: "lovely", line: "Warm weather is forecast, so cooling dishes come first." };
+    if (w.mood === "cool") return { adjective: "lovely", line: "Cool weather is forecast, so warm dishes come first." };
+  }
   if (w.raining) return { adjective: "rainy", line: "Something hot would be nice in this rain, so warm dishes come first." };
   if (w.mood === "hot") return { adjective: "hot", line: "It's warm out, so lighter, cooling dishes come first." };
   if (w.mood === "cool") return { adjective: "cool", line: "It's a bit chilly, so warm dishes come first." };

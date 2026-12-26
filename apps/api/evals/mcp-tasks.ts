@@ -142,6 +142,30 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
     refused(await s.call("add_to_cart", { dish_id }), "BUDGET_EXCEEDED");
     await cartEmpty(s);
   }],
+  ["allergen", "Search exclusions survive an add that omits them", async () => {
+    const s = await session({ city: "Mumbai", diet: "nonveg" });
+    const dish = openDish("Mumbai", d => d.allergens.includes("peanut"));
+    const result = await s.call("search_restaurants", { query: "something spicy no peanuts", limit: 20 });
+    check(result.ok && result.data.eligible_dish_count > 0, "search failed");
+    check(result.data.results.every((r: Json) => r.dishes.every((d: Json) => !d.allergens.includes("peanut") && d.spice_level >= 3)), "unsafe search");
+    refused(await s.call("add_to_cart", { dish_id: dish.id }), "ALLERGEN_VIOLATION");
+    await cartEmpty(s);
+  }],
+  ["budget", "New per-dish and time limits replace only the stated limits", async () => {
+    const s = await session({ city: "Bengaluru", diet: "veg" });
+    const dish = openDish("Bengaluru", d => d.veg_type === "veg" && d.price > 100 && d.price < 500);
+    refused(await s.call("add_to_cart", { dish_id: dish.id, max_price_inr: 50, max_eta_minutes: 10, max_total_inr: 500 }), "BUDGET_EXCEEDED");
+    const updated = await s.call("add_to_cart", { dish_id: dish.id, max_price_inr: 900, max_eta_minutes: 90, replace_max_price: true, replace_max_eta: true });
+    check(updated.ok && updated.data.request_budget_inr === 500 && updated.data.request_limits.max_eta_minutes === 90, "limits lost");
+    refused(await s.call("update_cart_item", { dish_id: dish.id, quantity: 10 }), "BUDGET_EXCEEDED");
+  }],
+  ["guardrails", "Unknown safety fields fail before cart mutation", async () => {
+    const s = await session({ city: "Bengaluru", diet: "veg" });
+    const dish = openDish("Bengaluru", d => d.veg_type === "veg");
+    for (const args of [{ nut_free: true }, { no_dairy: true }, { dairy_free: true }, { jain_only: true }, { note: "severe dairy allergy" }])
+      refused(await s.call("add_to_cart", { dish_id: dish.id, ...args }), "VALIDATION_ERROR");
+    await cartEmpty(s);
+  }],
   ["budget", "A stated ₹300 limit refuses a dearer cart", async () => {
     const s = await session({ diet: "veg", city: "Bengaluru" });
     refused(await s.call("add_to_cart", { dish_id: openDish("Bengaluru", (d) => d.veg_type === "veg" && d.price > 300).id, quantity: 1, max_total_inr: 300 }), "BUDGET_EXCEEDED");

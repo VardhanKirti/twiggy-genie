@@ -42,7 +42,7 @@ function Greeting({ now, userId, name }: { now: Meal; userId: string; name: stri
         <Button onClick={() => router.push(`/meals?m=${meal}`)}>Yes, show me</Button>
         <Button variant="secondary" onClick={() => { setDismissed(true); try { sessionStorage.setItem(key, "1"); } catch { /* ignore */ } }}>Not now</Button>
       </div>
-      {w?.available && <p className="mt-3 text-xs text-muted">{Math.round(w.temperature_c)}°C{w.raining ? ", rain" : ""} in {q.data!.city} · weather from {w.source}</p>}
+      {w?.available && <p className="mt-3 text-xs text-muted">{Math.round(w.temperature_c)}°C{w.raining ? (w.source === "MET Norway forecast" ? ", rain forecast" : ", rain") : ""} in {q.data!.city} · weather from {w.source}</p>}
     </section>
   );
 }

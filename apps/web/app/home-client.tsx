@@ -106,7 +106,7 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
                           <Link href={`/r/${r.restaurant_id}`} className="text-lg font-bold hover:underline">{r.name}</Link>
                           <span className="text-sm text-muted">{r.cuisine} · {r.rating.toFixed(1)}★ · {r.distance_km.toFixed(1)} km{!r.is_open && " · closed"}</span>
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} loggedIn onNeedLogin={goLogin} />)}</div>
+                        <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={dish.data?.order_limits} loggedIn onNeedLogin={goLogin} />)}</div>
                       </div>
                     ))}
                   </div>}

@@ -1,40 +1,11 @@
 import type { GenieState } from "./state.js";
-import { normalizeAllergens } from "@twiggy/core";
 
-/** Read explicit limits independently of the router. Durations, quantities and per-dish prices are separate. */
-export function statedLimits(text: string) {
-  const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1");
-  const caps: number[] = [];
-  const amount = /\b(?:budget|under|below|within|less than|at most|maximum|max|up to|upto|not more than|limit|total)\s*(?:(?:is|of|at|to|ka|hai)\s*)?[:=]?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d|\s*(?:min(?:ute)?s?|hours?|km|people|plates?)\b)/gi;
-  const currency = /(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d)/gi;
-  const hinglish = /\b(\d+)(?:\s*(?:rupees?|rupaye?|rs\.?))?\s*(?:ke (?:andar|neeche)|se (?:kam|zyada nahi)|tak\b|के अंदर|से कम|तक)/gu;
-  for (const pattern of [amount, currency, hinglish]) {
-    for (const m of words.matchAll(pattern)) caps.push(Number(m[1]));
-  }
-  const perDish = /\b(?:per (?:dish|item|plate|person)|each|a piece)\b/.test(words);
-  const price = caps.length ? Math.min(...caps) : undefined;
-  const allergies = new Set<string>();
-  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
-  const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
-    prefix + " " + list.replace(/(?:,|\band\b|&)\s*(?=(?:tree nuts?|peanuts?|nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp|sesame|mustard|fish|cashews?|almonds?|groundnuts?)\b)/gu, ` ${prefix} `));
-  for (const m of joined.matchAll(exclusions)) {
-    const phrase = m[2]!.split(/\s+(?:in|on|for|please|and|but|with|under|below|within|no|without|avoid|exclude)\b/)[0]!;
-    const normalized = normalizeAllergens([phrase]);
-    if (normalized.canonical.length) {
-      normalized.canonical.forEach(a => allergies.add(a));
-      continue;
-    }
-    const first = phrase.replace(/^(?:any|severe) /, "").split(" ")[0]!;
-    const known = normalizeAllergens([first]).canonical;
-    if (known.length) known.forEach(a => allergies.add(a));
-    else if (/^(?:sesame|mustard|fish|til)$/.test(first) || m[1]!.startsWith("allerg")) allergies.add(first);
-  }
-  const diet: "jain" | "veg" | undefined = /\bjain\b/.test(words) ? "jain" : /\b(?:veg|vegetarian|shakahari)\b/.test(words.replace(/\bnon[ -]?veg(?:etarian)?\b/g, "")) ? "veg" : undefined;
-  return { price, perDish, allergies: [...allergies], diet };
-}
+import { statedLimits } from "../lib/request-limits.js";
+export { statedLimits };
 
 /** A narrow, fully parsed request delegates the dish choice to Genie. Anything left over goes to the router. */
 export function delegatedMeal(text: string) {
+  if (/[?？؟]/u.test(text)) return null;
   const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1").replace(/[.,!?]/g, " ").replace(/\s+/g, " ").trim();
   if (/\d\.\d/.test(text)) return null;
   if (!/\b(?:order|get me|mangao|mangwao|order kar do)\b/.test(words) || !/\b(?:something|anything|kuch)\b/.test(words)) return null;
@@ -63,12 +34,12 @@ const norm = (t: string) => t.toLowerCase().replace(/[’']/g, "").replace(/[\u0
 const APPROVE = new Set([
   "yes", "y", "yep", "yeah", "yup", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved", "proceed",
   "go ahead", "do it", "place it", "place order", "place the order", "place my order", "yes please", "please do",
-  "yes place it", "yes place the order", "yes place my order", "yes confirm", "yes go ahead", "yes do it", "confirm order",
+  "yes please place the order", "yes please place it", "confirm it", "yes place it", "yes place the order", "yes place my order", "yes confirm", "yes go ahead", "yes do it", "confirm order",
   "confirm the order", "yes confirm order", "yes i confirm", "i confirm", "i approve", "yes proceed", "yes approved",
   // Hinglish and Hindi. Still whole-message only: "haan lekin do kar do" is a change request.
-  "haan", "haan ji", "haanji", "ji haan", "haa", "theek hai", "thik hai", "kar do", "haan kar do", "order kar do", "haan order kar do",
+  "haan", "haan ji", "haanji", "ji haan", "haa", "theek hai", "thik hai", "kar do", "haan bhai kar do", "haan kar do", "order kar do", "haan order kar do",
   "confirm karo", "confirm kar do", "haan confirm karo", "place kar do", "order place kar do",
-  "हाँ", "हां", "हाँ जी", "जी हाँ", "जी हां", "ठीक है", "कर दो", "हाँ कर दो", "ऑर्डर कर दो", "हाँ ऑर्डर कर दो",
+  "हाँ", "हां", "हाँ जी", "जी हाँ", "जी हां", "ठीक है", "कर दो", "हाँ जी ऑर्डर कर दीजिए", "हाँ ऑर्डर कर दीजिए", "हाँ कर दो", "ऑर्डर कर दो", "हाँ ऑर्डर कर दो",
 ]);
 const DECLINE = new Set([
   "no", "nope", "nah", "cancel", "dont", "do not", "stop", "not now", "no thanks", "no thank you", "never mind", "nevermind",

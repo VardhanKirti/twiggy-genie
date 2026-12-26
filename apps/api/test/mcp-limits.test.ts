@@ -43,7 +43,7 @@ describe("limits an outside assistant states", () => {
     const add = OPS.find((o) => o.name === "add_to_cart")!;
     for (const key of ["exclude", "without", "intolerances", "allergies"])
       expect(normalizeArgs(add, { dish_id: "d0001", [key]: "peanut, soy", quantity: "2" }).args).toEqual({ dish_id: "D0001", exclude_allergens: ["peanut", "soy"], quantity: 2 });
-    expect(normalizeArgs(opByName("search_restaurants")!, { max_total_inr: "300" }).args).toEqual({ max_price: 300 });
+    expect(normalizeArgs(opByName("search_restaurants")!, { max_total_inr: "300" }).args).toEqual({ max_total_inr: 300 });
     expect(normalizeArgs(opByName("place_order")!, { acknowledge_high_value: "true" }).args).toEqual({ acknowledge_high_value: "true" });
     expect(parseEvalTokenInput({ diet: "veg", city: "Pune", intolerances: ["peanut"] }).allergens).toEqual(["peanut"]);
     expect(() => parseEvalTokenInput({ diet: "veg", city: "Pune", exclude: ["peanut"] })).toThrow(/Unknown field/);

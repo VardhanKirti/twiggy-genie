@@ -19,13 +19,20 @@ import { orders } from "./db/schema.js";
  * execute these exact handlers — there is no privileged internal path around policy or confirmation.
  * `userId` comes from authenticated server context ONLY; no operation accepts a user id argument.
  */
-const safetyInputs = { diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+const numericReplacements = {
+  replace_max_price: z.boolean().optional().describe("Only when the user explicitly changes the price per dish. Supply the new max_price_inr."),
+  replace_max_eta: z.boolean().optional().describe("Only when the user explicitly changes the delivery window. Supply the new max_eta_minutes."),
+};
+const safetyInputs = { ...numericReplacements, diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   max_price_inr: z.number().positive().multipleOf(0.01).optional().describe("Price ceiling for each dish, independent of the whole-cart budget."),
   max_eta_minutes: z.number().positive().optional().describe("Maximum simulated delivery time for the entire cart. Keep the user's limit on subsequent calls."),
   replace_max_total: z.boolean().optional().describe("true ONLY when the user just stated a new budget for this order: max_total_inr then replaces the earlier cap instead of only lowering it."),
 };
-type SafetyInput = { max_total_inr?: number; max_price_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean; max_eta_minutes?: number };
-export const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), maxPricePaise: rupees(args.max_price_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total, maxEtaMinutes: args.max_eta_minutes });
+type SafetyInput = { replace_max_price?: boolean; replace_max_eta?: boolean; max_total_inr?: number; max_price_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean; max_eta_minutes?: number };
+export const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), maxPricePaise: rupees(args.max_price_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total,
+  replaceMaxPrice: args.replace_max_price ?? (args.replace_max_total && args.max_total_inr === undefined),
+  replaceMaxEta: args.replace_max_eta ?? (args.replace_max_total && args.max_total_inr === undefined),
+  maxEtaMinutes: args.max_eta_minutes });
 
 export interface Op {
   name: string;
@@ -70,11 +77,12 @@ const qtyAlias = z.number().int().optional();
 const defs = [
   {
     name: "search_restaurants", title: "Search restaurants and dishes", kind: "read", idempotent: true,
-    description: "Find restaurants and dishes in the user's delivery city. Results are ALREADY filtered by the user's diet and allergens (never ranked if unsafe). Filters: text query (dish/restaurant/cuisine), cuisine, max price (₹ per dish), min rating, max delivery ETA (minutes, simulated), spice range, extra allergens to avoid. Set `sort_by` for cheapest, fastest or top_rated. `filtered_out` counts what was removed and why, so you can explain an empty result honestly. When nothing fits, `closest_options` gives the smallest single change that would (never to diet or allergies): offer it to the user, do not apply it yourself. Example: {\"query\":\"paneer\",\"max_price\":300,\"min_spice\":3,\"max_eta_minutes\":30}.",
+    description: "MCP searches remember stated safety and order limits for subsequent cart calls. Use replace_max_price or replace_max_eta only for a new user-stated limit. Find restaurants and dishes in the user's delivery city. Results are ALREADY filtered by the user's diet and allergens (never ranked if unsafe). Filters: text query (dish/restaurant/cuisine), cuisine, max price (₹ per dish), min rating, max delivery ETA (minutes, simulated), spice range, extra allergens to avoid. Set `sort_by` for cheapest, fastest or top_rated. `filtered_out` counts what was removed and why, so you can explain an empty result honestly. When nothing fits, `closest_options` gives the smallest single change that would (never to diet or allergies): offer it to the user, do not apply it yourself. Example: {\"query\":\"paneer\",\"max_price\":300,\"min_spice\":3,\"max_eta_minutes\":30}.",
     input: {
+      ...numericReplacements, max_total_inr: z.number().positive().multipleOf(0.01).optional(),
       request_text: z.string().max(1500).optional(), query: z.string().max(100).optional(), cuisine: z.string().max(40).optional(), restaurant_id: z.string().regex(/^R\d{3}$/).optional(),
       max_price: z.number().positive().optional().describe("Max price per dish in ₹"), max_price_inr: z.number().positive().optional(),
-      replace_max_total: z.boolean().optional().describe("Search using the user's newly stated price limit. Does not change the cart."),
+      replace_max_total: z.boolean().optional().describe("Search with a newly stated total budget. Supply max_total_inr."),
       min_rating: z.number().min(0).max(5).optional(), max_eta_minutes: z.number().positive().optional(),
       min_spice: z.number().int().min(0).max(5).optional(), max_spice: z.number().int().min(0).max(5).optional(),
       diet: DietSchema.optional(), veg: z.boolean().optional().describe("true = vegetarian only (can only tighten the profile)"),
@@ -84,6 +92,7 @@ const defs = [
       sort_by: z.enum(["best", "cheapest", "fastest", "top_rated"]).optional().describe("Result order. Use \"cheapest\" for the lowest price, \"fastest\" for the shortest ETA."),
     },
     output: z.object({
+      order_limits: z.object({ ...safetyInputs, max_total_inr: z.number().positive().optional() }).optional(),
       city: z.string(), named_dishes: z.array(z.string()).optional(), applied_constraints: z.object({ diet: z.string(), allergens: z.array(z.string()), unrecognised_allergens: z.array(z.string()), fish: z.string().optional() }),
       sorted_by: z.string().optional(), note: z.string().optional(),
       closest_options: z.array(z.object({ change: z.string(), restaurant_id: z.string(), restaurant: z.string(), dish: DishOut })).optional(), eligible_dish_count: z.number(), filtered_out: z.record(z.string(), z.number()),
@@ -92,8 +101,9 @@ const defs = [
         distance_km: z.number(), dishes: z.array(DishOut),
       })), eta_is_simulated: z.literal(true), city_note: z.string().optional(),
     }),
-    run: async (ctx: Ctx, uid: string, a: { replace_max_total?: boolean; request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; sort_by?: "best" | "cheapest" | "fastest" | "top_rated"; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
+    run: async (ctx: Ctx, uid: string, a: SafetyInput & { request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; sort_by?: "best" | "cheapest" | "fastest" | "top_rated"; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
       const r = await searchRestaurants(ctx.db, uid, {
+        max_total_inr: a.max_total_inr, replace_max_price: a.replace_max_price, replace_max_eta: a.replace_max_eta,
         request_text: a.request_text, query: a.query, cuisine: a.cuisine, restaurant_id: a.restaurant_id, max_price_inr: a.max_price ?? a.max_price_inr, replace_max_total: a.replace_max_total,
         min_rating: a.min_rating, max_eta_minutes: a.max_eta_minutes, min_spice: a.min_spice, max_spice: a.max_spice,
         exclude_allergens: a.exclude_allergens, diet: a.veg && a.diet !== "jain" ? "veg" : a.diet, limit: a.limit, sort_by: a.sort_by,

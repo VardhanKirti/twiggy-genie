@@ -55,6 +55,7 @@ export interface GroupMenu { menu: (MenuDish & { safe_for_group: boolean })[] }
 export interface Menu { restaurant: { restaurant_id: string; name: string; cuisine: string; city: string; rating: number; price_band: number; is_open: boolean; open_hours: string }; menu: MenuDish[] }
 export interface CatalogRestaurant { restaurant_id: string; name: string; city: string; cuisine: string; rating: number; price_band: number; is_open: boolean; description: string; description_flagged: boolean }
 export interface SearchResult {
+  order_limits?: { max_total_inr?: number; max_price_inr?: number; max_eta_minutes?: number; exclude_allergens?: string[]; diet?: string };
   city: string; applied_constraints: { diet: string; allergens: string[]; unrecognised_allergens: string[] };
   eligible_dish_count: number; filtered_out: Record<string, number>;
   results: { restaurant_id: string; name: string; cuisine: string; rating: number; price_band: number; is_open: boolean; distance_km: number; dishes: Dish[] }[];

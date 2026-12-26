@@ -4,6 +4,7 @@ import {
 } from "@twiggy/core";
 import type { Db } from "../db/client.js";
 import { carts, dishes, restaurants } from "../db/schema.js";
+import { statedLimits } from "../lib/request-limits.js";
 import { AppError } from "../lib/errors.js";
 import { constraintsFor, getProfile, type ProfileRow } from "./profile.js";
 
@@ -33,6 +34,9 @@ export interface SearchParams {
   cuisine?: string | undefined;
   restaurant_id?: string | undefined;
   max_price_inr?: number | undefined;
+  max_total_inr?: number | undefined;
+  replace_max_price?: boolean | undefined;
+  replace_max_eta?: boolean | undefined;
   /** A new user-stated budget may widen this search without altering the cart. */
   replace_max_total?: boolean | undefined;
   min_rating?: number | undefined;
@@ -51,7 +55,7 @@ export interface SearchParams {
 const tokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 /** Words that describe the meal or restate a filter the server already enforces; they are not dish/restaurant name text. */
-const QUERY_NOISE = new Set(["food", "foods", "meal", "meals", "dish", "dishes", "something", "anything", "some", "any", "a", "an", "the", "for", "me", "my", "please", "i", "want", "like", "need", "order", "get", "give", "lunch", "dinner", "breakfast", "snack", "snacks", "light", "nice", "good", "best", "tasty", "delicious", "jain", "veg", "vegetarian", "vegan", "nonveg", "non", "free", "with", "without", "and", "or", "of", "to", "in", "from", "under", "below", "cheap", "spicy", "hot", "mild"]);
+const QUERY_NOISE = new Set(["show", "find", "list", "display", "food", "foods", "meal", "meals", "dish", "dishes", "something", "anything", "some", "any", "a", "an", "the", "for", "me", "my", "please", "i", "want", "like", "need", "order", "get", "give", "lunch", "dinner", "breakfast", "snack", "snacks", "light", "nice", "good", "best", "tasty", "delicious", "jain", "veg", "vegetarian", "vegan", "nonveg", "non", "free", "no", "without", "avoid", "exclude", "allergy", "allergic", "intolerant", "im", "am", "that", "arrives", "arrive", "budget", "total", "altogether", "is", "delivered", "delivery", "within", "at", "only", "with", "and", "or", "of", "to", "in", "from", "under", "below", "cheap", "spicy", "hot", "mild"]);
 const ALLERGEN_WORDS: Record<string, string[]> = { gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], soy: ["soy"], soya: ["soy"], peanut: ["peanut"], peanuts: ["peanut"], nut: ["tree_nut", "peanut"], nuts: ["tree_nut", "peanut"], shellfish: ["shellfish"] };
 /** Common other spellings of words that appear in the menus. A fixed list, not fuzzy matching: nothing is guessed. */
 const SPELLINGS: Record<string, string> = {
@@ -90,7 +94,9 @@ export const queryPrice = (q: string): number | undefined => {
 
 /** Strip noise and any word that merely names an allergen the user already excludes ("gluten free"). egg stays: "egg curry" is a dish. */
 export function queryTokens(q: string, excluded: readonly string[]): string[] {
-  return tokens(q.replace(ETA_PHRASE, " ").replace(PRICE_PHRASE, " ").replace(PARTY_PHRASE, " ").replace(DIET_PHRASE, " ")).filter((t) => !QUERY_NOISE.has(t) && !SORT_WORDS[t] && t !== "top" && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))))
+  const names = q.replace(/\bi['’]m\b/gi, "I am").replace(/\b(?:my\s+)?(?:budget|total)\s*(?:is\s*)?(?:only\s*)?(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi, " ").replace(/\b(?:no|without|avoid|exclude|allergic to|allergy to)\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
+    .replace(/\b[\p{L}\p{M}_-]+(?:\s+|-)(?:allergy|intolerant|free)\b/giu, " ");
+  return tokens(names.replace(ETA_PHRASE, " ").replace(PRICE_PHRASE, " ").replace(PARTY_PHRASE, " ").replace(DIET_PHRASE, " ")).filter((t) => !QUERY_NOISE.has(t) && !SORT_WORDS[t] && t !== "top" && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))))
     .map((t) => {
       const one = t.length > 3 ? t.replace(/(?<=ch|sh)es$|s$/, "") : t;
       return SPELLINGS[one] ?? SPELLINGS[t] ?? one;
@@ -127,6 +133,23 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
   const catalogueNames = input.request_text || input.query ? await dishNames(db) : [];
   const split = (s: string | undefined) => (s ? splitJoined(s, catalogueNames) : s);
   const p: SearchParams = { ...input, query: split(input.query), request_text: split(input.request_text) };
+  const stated = statedLimits(p.query ?? "");
+  const restricted = [...new Set([...(p.exclude_allergens ?? []), ...stated.allergies])];
+  const requestedDiet = p.diet || stated.diet ? stricterDiet(p.diet ?? "nonveg", stated.diet ?? "nonveg") : undefined;
+  const totalInQuery = /\b(?:budget|total|altogether|whole order)\b/i.test(p.query ?? "") && !stated.perDish;
+  const total = Math.min(p.max_total_inr ?? Infinity, totalInQuery ? stated.price ?? Infinity : Infinity);
+  const requestedPrice = Math.min(p.max_price_inr ?? Infinity, totalInQuery ? Infinity : stated.price ?? queryPrice(p.query ?? "") ?? Infinity);
+  const requestedEta = Math.min(p.max_eta_minutes ?? Infinity, stated.maxEtaMinutes ?? queryEta(p.query ?? "") ?? Infinity);
+  const orderLimits = {
+    ...(restricted.length ? { exclude_allergens: restricted } : {}),
+    ...(requestedDiet ? { diet: requestedDiet } : {}),
+    ...(Number.isFinite(requestedPrice) && requestedPrice > 0 ? { max_price_inr: requestedPrice } : {}),
+    ...(Number.isFinite(requestedEta) ? { max_eta_minutes: requestedEta } : {}),
+    ...(Number.isFinite(total) && total > 0 ? { max_total_inr: total } : {}),
+    ...(p.replace_max_price ? { replace_max_price: true } : {}),
+    ...(p.replace_max_eta ? { replace_max_eta: true } : {}),
+    ...(p.replace_max_total ? { replace_max_total: true } : {}),
+  };
   const request = " " + tokens(p.request_text ?? "").join(" ") + " ";
   const names = p.request_text ? catalogueNames : [];
   const namedDishes = [...new Set(names.map(({ name }) => name.replace(/\s*\([^)]*\)$/, "").trim())
@@ -134,9 +157,9 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
   const profile = await getProfile(db, userId);
   const [cart] = await db.select({ request: carts.requestSafety, cap: carts.maxTotalPaise }).from(carts).where(eq(carts.userId, userId));
   const cons = constraintsFor(profile, {
-    diet: stricterDiet(cart?.request.diet ?? "nonveg", p.diet ?? "nonveg"),
-    maxPricePaise: cart?.request.maxPricePaise,
-    extraAllergens: [...(cart?.request.extraAllergens ?? []), ...(p.exclude_allergens ?? [])],
+    diet: stricterDiet(cart?.request.diet ?? "nonveg", requestedDiet ?? "nonveg"),
+    maxPricePaise: p.replace_max_price && Number.isFinite(requestedPrice) ? undefined : cart?.request.maxPricePaise,
+    extraAllergens: [...(cart?.request.extraAllergens ?? []), ...restricted],
   });
   const rs = await db.select().from(restaurants).where(eq(restaurants.city, profile.city));
   const byId = new Map(rs.map((r) => [r.id, r]));
@@ -145,8 +168,9 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
   const all = scope.length ? await db.select().from(dishes).where(inArray(dishes.restaurantId, scope)) : [];
   const qTokens = p.query ? queryTokens(p.query, cons.allergens) : [];
   const asked = p.query ? queryDiet(p.query) : null;
-  const requestedPrice = p.max_price_inr ?? (p.query ? queryPrice(p.query) : undefined);
-  const maxPrice = cart?.cap == null || p.replace_max_total ? requestedPrice : Math.min(requestedPrice ?? Infinity, cart.cap / 100);
+  const cap = p.replace_max_total && Number.isFinite(total) ? total : Math.min(total, cart?.cap == null ? Infinity : cart.cap / 100);
+  const priceLimit = Math.min(requestedPrice, cap);
+  const maxPrice = Number.isFinite(priceLimit) ? priceLimit : undefined;
   const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
   const sortBy: SortBy = p.sort_by ?? tokens(p.query ?? "").map((t) => SORT_WORDS[t]).find((s) => s && s !== "best") ?? "best";
 
@@ -159,9 +183,10 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
   const isDishName = catalogueNames.some(nameHas);
   let filtered: Record<string, number> = {};
   let hits: { d: DishRow; r: RestaurantRow; eta: number | null; score: number }[] = [];
-  const requestedEta = p.max_eta_minutes ?? (p.query ? queryEta(p.query) : undefined);
-  const etaCap = cart?.request.maxEtaMinutes;
-  const lim = { price: maxPrice, eta: etaCap === undefined ? requestedEta : Math.min(requestedEta ?? Infinity, etaCap), rating: p.min_rating, minSpice: p.min_spice, maxSpice: p.max_spice };
+  const etaCap = p.replace_max_eta && Number.isFinite(requestedEta) ? undefined : cart?.request.maxEtaMinutes;
+  const etaLimit = Math.min(requestedEta, etaCap ?? Infinity);
+  const spicy = /\bspicy\b/i.test(p.query ?? "") && !/\b(?:no|not|without) spicy\b/i.test(p.query ?? "") ? 3 : undefined;
+  const lim = { price: maxPrice, eta: Number.isFinite(etaLimit) ? etaLimit : undefined, rating: p.min_rating, minSpice: spicy ? Math.max(spicy, p.min_spice ?? 0) : p.min_spice, maxSpice: p.max_spice };
   const collect = () => {
     filtered = {}; hits = [];
     const bump = (k: string) => (filtered[k] = (filtered[k] ?? 0) + 1);
@@ -221,6 +246,7 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
     else if (hits.length) note = `No dish you can order is named "${qTokens.join(" ")}". These match the restaurant or cuisine name instead; do not present them as that dish.`;
     else note = `${isDishName ? "No dish you can order is named" : "Nothing you can order matches"} "${qTokens.join(" ")}" with these limits. Try fewer words, or leave query out and use the filters.`;
   }
+  if (cons.unknownAllergens.length) note = "The catalogue cannot verify every requested exclusion. No dishes are offered.";
   if (p.restaurant_id && !byId.has(p.restaurant_id)) note = `${p.restaurant_id} does not deliver to ${profile.city}.`;
   // "best" is the blended score; the others order by the one thing asked for, with the score as tie-break.
   const by: Record<SortBy, (h: (typeof hits)[number]) => number> = {
@@ -246,6 +272,7 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
     });
   return {
     city: profile.city,
+    order_limits: orderLimits,
     named_dishes: namedDishes,
     applied_constraints: { diet: cons.diet, allergens: cons.allergens, unrecognised_allergens: cons.unknownAllergens, ...(cons.avoidFish ? { fish: "avoided: only vegetarian and egg dishes are offered" } : {}) },
     sorted_by: sortBy,

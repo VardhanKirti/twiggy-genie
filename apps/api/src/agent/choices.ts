@@ -49,6 +49,7 @@ const FILLER = new Set(("the one option number add order please pls i want ill t
 const PACK_REQUEST = /(?:^| )(?:pack|पैक|पेक) (?:kar do|kar dijiye|kardo|karo|कर दो|कर दीजिए|कर दीजिये|करो)(?= (?:please|pls|जी|कृपया)$|$)/u;
 /** "2", "चार", "the second one", "doosra wala" → its position. Anything that says more than a position returns null and is read normally. */
 export function choiceIndex(text: string, count: number): number | null {
+  if (/[?？؟]/u.test(text)) return null;
   const clean = text.toLowerCase().replace(/[’']/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(" ");
   const words = clean.replace(PACK_REQUEST, "").replace(/^no (?=[1-5१-५](?: |$))/u, "number ").split(" ").filter(Boolean);
   // A cardinal followed by "wala" refers to the numbered option. "चार प्लेट" is a quantity.

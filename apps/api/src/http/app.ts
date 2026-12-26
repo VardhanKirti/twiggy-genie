@@ -15,7 +15,7 @@ import { OPS, opByName, resetCartLimits } from "../ops.js";
 import { createMcpServer, execute, normalizeArgs } from "../mcp/server.js";
 import { runRedTeam } from "../redteam.js";
 import {
-  DEMO_EMAIL, ProfileInput, SignupInput, createEvalUser, createSession, destroySession, isOAuthToken, login, parseEvalTokenInput, signup, userFromBearer, userFromSession,
+  DEMO_EMAIL, ProfileInput, SignupInput, createEvalUser, createSession, destroySession, bearerKind, login, parseEvalTokenInput, signup, userFromBearer, userFromSession,
 } from "../services/auth.js";
 import { approveOrder, pendingApprovals } from "../services/approvals.js";
 import { eventsSince, getOrder } from "../services/orders.js";
@@ -151,8 +151,9 @@ export async function buildApp(o: AppOptions) {
       if (!n.error) m.params!.arguments = n.args; // otherwise leave it: execute() reports the same error as a tool result
     }
     // Someone who signed an assistant in approves over-limit orders themselves, on the website.
-    const forPerson = await isOAuthToken(ctx, h!.slice(7).trim());
-    const server = createMcpServer(forPerson ? { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` } : ctx, { userId: uid, correlationId: req.id, channel: "mcp" });
+    const kind = await bearerKind(ctx, h!.slice(7).trim());
+    const forPerson = kind === "oauth";
+    const server = createMcpServer(forPerson ? { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` } : ctx, { userId: uid, correlationId: req.id, channel: kind === "agent" ? "agent" : "mcp" });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true } as never);
     reply.hijack();
     reply.raw.on("close", () => { void transport.close(); void server.close(); });

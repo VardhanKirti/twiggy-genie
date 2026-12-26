@@ -105,18 +105,18 @@ export function CandidatesCard({ results }: { results: NonNullable<AssistantMsg[
       {results.results.map((r) => (
         <div key={r.restaurant_id}>
           <p className="mb-1.5 text-sm font-bold"><Link href={`/r/${r.restaurant_id}`} className="hover:underline">{r.name}</Link> <span className="font-normal text-muted">· {r.cuisine} · {r.rating.toFixed(1)}★ · {r.distance_km} km</span></p>
-          <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} loggedIn onNeedLogin={() => router.push("/login")} />)}</div>
+          <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={results.order_limits} loggedIn onNeedLogin={() => router.push("/login")} />)}</div>
         </div>))}
       <p className="text-xs text-muted">Every dish above passed your diet, allergen and availability checks. Prices and times come from the system, not from the chat text.</p>
     </section>
   );
 }
 
-export function CartCard({ cart }: { cart: NonNullable<AssistantMsg["cart"]> }) {
-  if (cart.items.length === 0) return <p className="rounded-xl border border-line bg-paper p-3 text-sm text-muted">Your cart is empty.</p>;
+export function CartCard({ cart, historical = false }: { cart: NonNullable<AssistantMsg["cart"]>; historical?: boolean }) {
+  if (cart.items.length === 0) return <p className="rounded-xl border border-line bg-paper p-3 text-sm text-muted">{historical ? "Cart at this point in the chat was empty." : "Your cart is empty."}</p>;
   return (
     <section aria-label="Your cart" className="rounded-card border border-line bg-paper p-4">
-      <h3 className="font-bold">Your cart{cart.restaurant ? ` · ${cart.restaurant.name}` : ""}</h3>
+      <h3 className="font-bold">{historical ? "Cart at this point in the chat" : "Your cart"}{cart.restaurant ? ` · ${cart.restaurant.name}` : ""}</h3>
       <ul className="mt-1 text-sm">{cart.items.map((i) => <li key={i.dish_id} className="flex justify-between gap-3 py-0.5"><span>{i.quantity} × {i.name}</span><span className="tabular-nums">{inr(i.line_total_inr)}</span></li>)}</ul>
       <p className="mt-1 flex justify-between border-t border-line pt-1 font-bold"><span>Total</span><span className="tabular-nums">{inr(cart.total_inr)}</span></p>
     </section>

@@ -81,6 +81,22 @@ describe("Open-Meteo provider", () => {
     await p.current("Pune", 18.5204, 73.8567); expect(calls).toBe(1);
     t += 16 * 60_000; await p.current("Pune", 18.5204, 73.8567); expect(calls).toBe(2);
   });
+  it("uses a labelled near-term forecast after an outage and retries failures quickly", async () => {
+    let now = Date.parse("2026-01-01T12:00:00Z");
+    let calls = 0;
+    const provider = openMeteo((async (url: string) => {
+      calls++;
+      if (!url.includes("api.met.no") || calls < 4) return { ok: false };
+      return { ok: true, json: async () => ({ properties: { timeseries: [{
+        time: "2026-01-01T12:00:00Z", data: { instant: { details: { air_temperature: 28 } },
+          next_1_hours: { details: { precipitation_amount: 0.4 } } },
+      }] } }) };
+    }) as unknown as typeof fetch, () => now);
+    expect(await provider.current("Pune", 18, 73)).toBeNull();
+    now += 31_000;
+    expect(await provider.current("Pune", 18, 73)).toMatchObject({ source: "MET Norway forecast", raining: true, temperature_c: 28 });
+    expect(calls).toBe(4);
+  });
   it("returns null (never throws, never invents) on network failure, bad status or malformed payload", async () => {
     expect(await openMeteo((async () => { throw new Error("down"); }) as unknown as typeof fetch).current("A", 1, 1)).toBeNull();
     expect(await openMeteo((async () => ({ ok: false }) as Response) as unknown as typeof fetch).current("B", 1, 1)).toBeNull();

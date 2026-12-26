@@ -31,6 +31,7 @@ const REMOVE = [
 ];
 
 export function parseEdit(text: string): CartEdit | null {
+  if (/[?？؟]/u.test(text)) return null;
   const s = words(text).filter((w) => !SOFT.has(w)).join(" ");
   if (!s) return null;
   if (REMOVE.some((re) => re.test(s))) return { kind: "remove" };
@@ -54,6 +55,7 @@ export function onlyBrowsing(text: string): boolean {
 
 /** An explicit instruction to cancel an order, in any of the three languages, and not a question or a "don't". */
 export function asksToCancel(text: string): boolean {
+  if (/[?？؟]/u.test(text)) return false;
   if (!/\bcancel\b|\bradd\b|कैंसिल|कैंसल|रद्द/i.test(text)) return false;
   return !/\b(?:do not|don.t|never|should i|can i|how to|mat|nahi|nahin|kaise)\b|मत|नहीं|कैसे/i.test(text);
 }

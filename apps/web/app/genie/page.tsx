@@ -129,7 +129,7 @@ export default function GeniePage() {
             {m.offer && <OfferCard offer={m.offer} active={m.id === lastId && !busy} busy={busy} onAnswer={(yes) => void send({ message: yes ? "yes" : "no" })} />}
             {m.candidates && !m.offer && <CandidatesCard results={m.candidates} />}
             {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send(a === "refresh" || !m.turnId ? { message: "Show my order summary again" } : { action: a, review_turn_id: m.turnId })} />}
-            {m.cart && !m.preview && <CartCard cart={m.cart} />}
+            {m.cart && !m.preview && <CartCard cart={m.cart} historical={m.id !== lastId} />}
             {m.confirmAgain !== undefined && m.id === lastId && m.turnId && !busy && (
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => void send({ action: "approve", review_turn_id: m.turnId! })}>Confirm ₹{m.confirmAgain} and place order</Button>

@@ -27,6 +27,21 @@ describe("search spelling and ordering", () => {
   });
 });
 
+describe("natural language constraints", () => {
+  it("does not confuse exclusions with dish prefixes or drop allergy restrictions", async () => {
+    expect(queryTokens("something spicy no peanuts", [])).toEqual([]);
+    expect(queryTokens("paneer without onion", [])).toEqual(["paneer"]);
+    const q = "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian.";
+    expect(queryTokens(q, [])).toEqual([]);
+    const hits = await names({ query: q });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.every(d => d.veg_type === "veg" && !d.allergens.includes("peanut") && d.spice_level >= 3 && d.price_inr <= 300 && d.eta_minutes! <= 30)).toBe(true);
+    const unknown = await searchRestaurants(t.ctx.db, uid, { query: "paneer without onion" });
+    expect(unknown.applied_constraints.unrecognised_allergens).toContain("onion");
+    expect(unknown.results).toEqual([]);
+  });
+});
+
 describe("search honesty", () => {
   it("applies veg, non veg and a spoken price, and says when no dish has that name", async () => {
     const veg = await names({ query: "veg biryani" });

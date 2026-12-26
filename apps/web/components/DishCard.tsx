@@ -1,29 +1,33 @@
 "use client";
 import { Ban, Clock, Minus, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { ApiError, allergenLabel, type Dish, type MenuDish } from "@/lib/api";
+import { ApiError, allergenLabel, type Dish, type MenuDish, type SearchResult } from "@/lib/api";
 import { useActiveGroup, useCart, useCartMutation, useDishQuantity } from "@/lib/hooks";
 import { BLOCK_LABEL, cn, inr } from "@/lib/format";
 import { Button, DietMark, Modal, Notice, Spice } from "./ui";
 
 /** Adds a dish through the same policy-checked tool as MCP. Switching restaurants needs an explicit "start a new cart" decision. */
-export default function DishCard({ dish, restaurantName, restaurantId, loggedIn, onNeedLogin, reasons }: { reasons?: string[]; dish: Dish | MenuDish; restaurantName: string; restaurantId: string; loggedIn: boolean; onNeedLogin: () => void }) {
+export default function DishCard({ dish, restaurantName, restaurantId, loggedIn, onNeedLogin, reasons, limits }: { limits?: SearchResult["order_limits"]; reasons?: string[]; dish: Dish | MenuDish; restaurantName: string; restaurantId: string; loggedIn: boolean; onNeedLogin: () => void }) {
   const mut = useCartMutation();
   const cart = useCart(loggedIn); const shared = useActiveGroup(loggedIn).data;
   const { quantity, decrease, decreasing, error: decreaseError } = useDishQuantity(dish.dish_id, restaurantId, cart.data, shared);
   const [swap, setSwap] = useState(false); const [msg, setMsg] = useState<string | null>(null);
   const blocked = "orderable" in dish && !dish.orderable ? dish.blocked_by : [];
 
+  const args = { ...limits, dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId };
   const add = () => {
     if (!loggedIn) return onNeedLogin();
     setMsg(null);
-    mut.mutate({ tool: "add_to_cart", args: { dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId } }, {
+    mut.mutate({ tool: "add_to_cart", args }, {
       onError: (e) => { if (e instanceof ApiError && e.code === "MULTI_RESTAURANT_CART") setSwap(true); else setMsg(e.message); },
     });
   };
   const startNew = async () => {
     setSwap(false);
-    try { await mut.mutateAsync({ tool: "clear_cart", args: {} }); await mut.mutateAsync({ tool: "add_to_cart", args: { dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId } }); }
+    if (!cart.data?.items.length) { add(); return; }
+    try {
+      await mut.mutateAsync({ tool: "switch_restaurant", args: { ...args, expected_version: cart.data.version } });
+    }
     catch (e) { setMsg((e as Error).message); }
   };
 

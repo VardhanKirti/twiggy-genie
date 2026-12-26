@@ -96,25 +96,27 @@ export async function viewCart(db: Db | Tx, userId: string) {
 export async function rememberRequest(ctx: Ctx, userId: string, opts: CartRequest) {
   await ctx.db.transaction(async (tx) => {
     const cart = await ensureCart(tx, userId);
-    await tx.update(carts).set({
-      requestSafety: tightenRequest(cart.requestSafety, opts),
-      maxTotalPaise: hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal),
-    }).where(eq(carts.id, cart.id));
+    const requestSafety = tightenRequest(cart.requestSafety, opts);
+    const maxTotalPaise = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal);
+    if (maxTotalPaise === cart.maxTotalPaise && JSON.stringify(requestSafety) === JSON.stringify(cart.requestSafety)) return;
+    await tx.update(carts).set({ requestSafety, maxTotalPaise, version: cart.version + 1, updatedAt: ctx.now() }).where(eq(carts.id, cart.id));
+    await tx.update(confirmations).set({ supersededAt: ctx.now() })
+      .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));
   });
 }
 
 /** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
-export function tightenRequest(previous: RequestConstraints, next: RequestConstraints): RequestConstraints {
+export function tightenRequest(previous: RequestConstraints, next: CartRequest): RequestConstraints {
   return {
-    maxPricePaise: next.maxPricePaise === undefined ? previous.maxPricePaise : Math.min(previous.maxPricePaise ?? Infinity, next.maxPricePaise),
-    maxEtaMinutes: next.maxEtaMinutes === undefined ? previous.maxEtaMinutes : Math.min(previous.maxEtaMinutes ?? Infinity, next.maxEtaMinutes),
+    maxPricePaise: next.maxPricePaise === undefined ? previous.maxPricePaise : next.replaceMaxPrice ? next.maxPricePaise : Math.min(previous.maxPricePaise ?? Infinity, next.maxPricePaise),
+    maxEtaMinutes: next.maxEtaMinutes === undefined ? previous.maxEtaMinutes : next.replaceMaxEta ? next.maxEtaMinutes : Math.min(previous.maxEtaMinutes ?? Infinity, next.maxEtaMinutes),
     diet: stricterDiet(previous.diet ?? "nonveg", next.diet ?? "nonveg"),
     extraAllergens: [...new Set([...(previous.extraAllergens ?? []), ...(next.extraAllergens ?? [])])],
   };
 }
 
-/** `replaceMaxTotal` is the one way to raise a per-order budget: the user said a new number. Safety constraints have no such switch. */
-export type CartRequest = RequestConstraints & { replaceMaxTotal?: boolean | undefined };
+/** Only explicitly restated numeric limits can be raised. Diet and allergens always accumulate. */
+export type CartRequest = RequestConstraints & { replaceMaxTotal?: boolean | undefined; replaceMaxPrice?: boolean | undefined; replaceMaxEta?: boolean | undefined };
 
 export function hardCap(existing: number | null, requested?: number, replace = false) {
   if (replace && requested !== undefined) return requested;

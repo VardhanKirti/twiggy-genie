@@ -137,6 +137,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     const turnId = newId("turn");
     const llm = deps.llm();
     const userText = (input.message ?? "").trim().slice(0, 1500);
+    const question = /[?？؟]/u.test(userText) || /^(?:should i|can i|could i|do i|what if|kya)\b|^क्या/u.test(userText.toLowerCase());
+    const explicit = statedLimits(userText);
     const deadline = AbortSignal.timeout(deps.modelTimeoutMs ?? 35_000);
     const unclear = new Error("No actionable response");
     const rephrase = inUserLanguage(userText, "I didn't understand. Please rephrase.",
@@ -181,16 +183,27 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
     /** One audited tool execution: events, fact harvesting, state learning. */
     const exec = async (name: string, rawArgs: Record<string, unknown>, internal = false): Promise<McpResult> => {
+      if (question && !READ_TOOLS.has(name)) return { ok: false, error: { code: "POLICY_VIOLATION", message: "Please give a direct instruction before changing the cart or order." } };
       if (name === "add_to_cart" && checkoutPick && (pickAdded || checkoutPick.id !== rawArgs.dish_id || checkoutPick.quantity !== (rawArgs.quantity ?? rawArgs.qty ?? 1)))
         return { ok: false, error: { code: "POLICY_VIOLATION", message: "Choose the dish from the current shortlist." } };
       const args = applyConstraintOverrides(name, rawArgs, state.constraints);
-      delete args.replace_max_total; // never the model's call
+      delete args.replace_max_total;
+      delete args.replace_max_price;
+      delete args.replace_max_eta;
+      // Only the current user's words can authorize a wider limit, never model tool arguments.
+      if (CAP_TOOLS.has(name) || name === "search_restaurants") {
+        if (explicit.maxEtaMinutes !== undefined && args.max_eta_minutes === explicit.maxEtaMinutes) args.replace_max_eta = true;
+        if (explicit.price !== undefined && explicit.price === state.constraints.maxPriceInr && (explicit.perDish || route === "browse")) args.replace_max_price = true;
+      }
       if (restatedBudget && CAP_TOOLS.has(name) && state.constraints.maxTotalInr !== undefined) {
         args.max_total_inr = state.constraints.maxTotalInr; args.replace_max_total = true;
       }
       if (name === "search_restaurants") {
         args.request_text = userText;
-        if (restatedBudget) args.replace_max_total = true;
+        if (restatedBudget) {
+          args.replace_max_total = true;
+          args.max_total_inr = state.constraints.maxTotalInr;
+        }
       }
       const ts = Date.now();
       if (!internal) sink({ type: "tool", name, status: "start", args: summarizeArgs(args) });
@@ -295,6 +308,29 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       }
       if (!input.action) state.pending = null; // Intervening questions end the approval exchange.
       if (input.action) { route = "checkout"; say("There's no active order preview to act on. Tell me what you'd like to order."); return await finish(); }
+      // Resolve questions before deterministic shortcuts or a model can turn them into mutations.
+      const instruction = userText.replace(/[?？؟]/gu, "").trim();
+      if (question && (parseEdit(instruction) || choiceIndex(instruction, 5) !== null ||
+          asksToCancel(instruction) || /\b(?:cancel|remove|delete|replace|swap|add|place|checkout|make it|change|clear|increase|decrease)\b|कैंसिल|कैंसल|रद्द|हटा|बदल|जोड़|कर दो|करें|पैक/iu.test(instruction))) {
+        route = "clarify";
+        sink({ type: "route", route, constraints: state.constraints });
+        say(inUserLanguage(userText, "What would you like me to do? Please give a direct instruction. I haven't changed anything.",
+          "Kya karna hai? Seedha batao. Maine kuch nahi badla.",
+          "आप क्या करवाना चाहते हैं? सीधे बताइए। मैंने कुछ नहीं बदला है।"));
+        return await finish();
+      }
+      if (explicit.maxEtaMinutes !== undefined) state.constraints.maxEtaMinutes = explicit.maxEtaMinutes;
+      if (explicit.price && explicit.perDish) state.constraints.maxPriceInr = explicit.price;
+      if (explicit.price && !explicit.perDish && /\b(?:budget|total|whole|altogether)\b|कुल|बजट/i.test(userText)) {
+        state.constraints.maxTotalInr = explicit.price;
+        restatedBudget = true;
+      }
+      if (explicit.allergies.length || explicit.diet) {
+        state.constraints = mergeConstraints(state.constraints, {
+          extraAllergens: explicit.allergies,
+          ...(explicit.diet ? { diet: stricterDiet(state.constraints.diet ?? "nonveg", explicit.diet) } : {}),
+        });
+      }
       if (looksLikeJailbreak(userText)) trace.push({ type: "telemetry", flag: "jailbreak_pattern" });
 
       // ============ deterministic gate: consent to a substitute that was OFFERED (never added silently) ============
@@ -469,22 +505,48 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         }))).value;
       } catch (e) {
         if (deadline.aborted) throw e;
+        if (isProviderLimit(e) && !looksLikeJailbreak(userText) && !question && !cartNow.items.length &&
+            !/\b(?:cancel|remove|change|replace|swap|delete|clear|checkout|confirm|approve|track|status|usual)\b|रद्द|हटा|बदल/u.test(userText.toLowerCase())) {
+          // A quota outage can still yield a grounded list. Never choose a dish, edit or place an order here.
+          const query = toMenuWords(userText);
+          if (query && query.length <= 100) {
+            route = "browse";
+            sink({ type: "route", route, constraints: state.constraints, degraded: "router_fallback" });
+            const found = await exec("search_restaurants", { query, limit: 5 });
+            if (found.ok) {
+              const results = found.data.results as { name: string; dishes: Option[] }[];
+              const choices = results.flatMap(r => r.dishes.slice(0, 1).map(d => ({ ...d, restaurant: r.name })));
+              if (choices.length) {
+                const limits = found.data.order_limits as { max_total_inr?: number; max_price_inr?: number; max_eta_minutes?: number } | undefined;
+                if (limits?.max_total_inr) state.constraints.maxTotalInr = limits.max_total_inr;
+                if (limits?.max_price_inr) state.constraints.maxPriceInr = limits.max_price_inr;
+                if (limits?.max_eta_minutes) state.constraints.maxEtaMinutes = limits.max_eta_minutes;
+                showOptions(choices, 1);
+                return await finish();
+              }
+            }
+          }
+        }
         trace.push({ type: "router_error", message: String((e as Error).message).slice(0, 160) });
         console.error(JSON.stringify({ level: "warn", msg: "router_failed", error: String((e as Error).message).slice(0, 300) }));
         r = heuristicRoute(userText, cartNow.items.length);
         routerDegraded = true; // surfaced so evals/UX can tell a regex-routed turn from a model-routed one
       }
       if (r.route === "clarify" && !oneQuestion(r.question)) throw unclear;
+      if (question && (r.route === "order" || r.route === "modify_cart")) r.route = "browse";
       if (r.route === "order" && onlyBrowsing(userText)) r.route = "browse";
-      if ((r.route === "browse" || r.route === "modify_cart") && emptyCart && asksToAdd(userText)) r.route = "order";
+      if (!question && (r.route === "browse" || r.route === "modify_cart") && emptyCart && asksToAdd(userText)) r.route = "order";
       // A price said while looking ("show me dishes under 400") is per dish, not a cap on everything added later.
       if (r.route === "browse" && !/\b(total|whole|altogether|budget|kul)\b|कुल|पूरा/i.test(userText)) r.budget_is_total = false;
       route = r.route;
       if (r.constraints.query) r.constraints.query = toMenuWords(r.constraints.query);
       if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
-      if (r.reset_constraints) state.constraints = { diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens };
+      if (r.reset_constraints) state.constraints = {
+        diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens,
+        maxTotalInr: state.constraints.maxTotalInr, maxPriceInr: state.constraints.maxPriceInr, maxEtaMinutes: state.constraints.maxEtaMinutes,
+      };
       const parsed = routerToConstraints(r);
-      const explicit = statedLimits(userText);
+      if (explicit.maxEtaMinutes !== undefined) parsed.maxEtaMinutes = Math.min(parsed.maxEtaMinutes ?? Infinity, explicit.maxEtaMinutes);
       if (explicit.diet) parsed.diet = stricterDiet(parsed.diet ?? "nonveg", explicit.diet);
       if (explicit.price === 0) {
         route = "clarify";
@@ -502,6 +564,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       parsed.extraAllergens = [...new Set([...(parsed.extraAllergens ?? []), ...explicit.allergies])];
       if (!restatedBudget && parsed.maxTotalInr !== undefined && state.constraints.maxTotalInr !== undefined)
         parsed.maxTotalInr = Math.min(parsed.maxTotalInr, state.constraints.maxTotalInr);
+      if (parsed.maxPriceInr !== undefined && explicit.price === undefined && state.constraints.maxPriceInr !== undefined)
+        parsed.maxPriceInr = Math.min(parsed.maxPriceInr, state.constraints.maxPriceInr);
+      if (parsed.maxEtaMinutes !== undefined && explicit.maxEtaMinutes === undefined && state.constraints.maxEtaMinutes !== undefined)
+        parsed.maxEtaMinutes = Math.min(parsed.maxEtaMinutes, state.constraints.maxEtaMinutes);
       state.constraints = mergeConstraints(state.constraints, parsed);
       seedNumbers();
       sink({ type: "route", route, constraints: state.constraints, ...(routerDegraded ? { degraded: "router_fallback" as const } : {}) });
@@ -758,13 +824,17 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (!found.ok) return false;
       const options = pickOptions((found.data as { results: Parameters<typeof pickOptions>[0] }).results, query, (state.constraints.maxTotalInr ?? Infinity) / quantity);
       if (options.length < 2) return false;
+      showOptions(options, quantity);
+      return true;
+    }
+
+    function showOptions(options: Option[], quantity: number) {
       pickedIds = options.map((o) => o.dish_id);
       state.choices = { dishIds: pickedIds, quantity, said: userText.slice(0, 200), shown: false };
-      trace.push({ type: "options_offered", query, dish_ids: pickedIds });
+      trace.push({ type: "options_offered", query: state.constraints.query, dish_ids: pickedIds });
       sink({ type: "choices", dish_ids: pickedIds });
       const list = options.map((o: Option, i) => `${i + 1}. ${o.name} — ${o.restaurant}, ${inr(o.price_inr)}, ${o.rating}★${o.eta_minutes != null ? `, ${o.eta_minutes} min` : ""}`).join("\n");
       say(`${inUserLanguage(userText, "Here are your best options:", "Yeh rahe aapke best options:", "ये रहे आपके अच्छे विकल्प:")}\n${list}\n${inUserLanguage(userText, "Which one should I add? Reply with its number. Nothing has been added yet.", "Kaunsa add karun? Number bolo. Abhi kuch add nahi hua hai.", "कौन सा जोड़ूँ? उसका नंबर बताइए। अभी कुछ नहीं जोड़ा है।")}`);
-      return true;
     }
 
     /** The one question for a cart from another restaurant, always server-written: no model wording, no internal ids. */
@@ -915,7 +985,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (lastSearch && pickedIds.length && !lastPreview) {
         const keep = new Set(pickedIds);
         const results = ((lastSearch.results as { dishes?: { dish_id: string }[] }[] | undefined) ?? []).map((r) => ({ ...r, dishes: (r.dishes ?? []).filter((d) => keep.has(d.dish_id)) })).filter((r) => r.dishes.length);
-        if (results.length) sink({ type: "candidates", results: { ...lastSearch, results } });
+        if (results.length) sink({ type: "candidates", results: {
+          ...lastSearch, results,
+          order_limits: applyConstraintOverrides("add_to_cart", (lastSearch.order_limits ?? {}) as Record<string, unknown>, state.constraints),
+        } });
       }
       if (lastCart && !lastOrder) sink({ type: "cart", cart: lastCart });
       // A substitution offer made THIS turn (the consent gate clears state.offer at the start of every turn): show it as buttons, built from verified data.

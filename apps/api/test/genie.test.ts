@@ -517,6 +517,34 @@ describe("profile: the delivery label follows the city", () => {
 });
 
 describe("Genie: a pick from another restaurant asks before replacing the cart", () => {
+  it("asks for the dish when a spoken pick arrives after the list is gone", async () => {
+    fresh(); llm.forbid = true;
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai" });
+    const result = await turn(u.userId, { message: "चौथ वाला पैक कर दो" });
+    expect(result.ev("route")[0]!.route).toBe("clarify");
+    expect(result.ev("tool")).toEqual([]);
+    expect(llm.calls).toEqual([]);
+  });
+  it("uses the fourth spoken rice choice without another search and asks before replacing the roll", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    await mutateCart(ctxRef, u.userId, { kind: "add", dishId: "D1239", qty: 1 });
+    llm.router = () => route("order", { constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: "rice" } });
+    const list = await turn(u.userId, { message: "आईटी'एस लंच टाइम और मुझे कुछ चावल भारी चावल खाने का मन हो रहा है" });
+    const fourth = list.ev("choices")[0]!.dish_ids[3]!;
+    expect(fourth).toBeDefined();
+    fresh(); llm.forbid = true;
+    const chosen = await turn(u.userId, { conversationId: list.conv, message: "चौथ वाला पैक कर दो" });
+    expect(chosen.ev("tool")).toEqual([]);
+    expect(llm.calls).toEqual([]);
+    expect(chosen.text).toContain("Spice Point 50");
+    expect(chosen.text).toContain("कार्ट खाली करके");
+    expect(chosen.ev("preview")).toHaveLength(0);
+    expect((await viewCart(ctxRef.db, u.userId)).items.map(i => i.dish_id)).toEqual(["D1239"]);
+    const accepted = await turn(u.userId, { conversationId: list.conv, message: "हाँ" });
+    expect(accepted.ev("preview")[0]!.preview).toMatchObject({ items: [{ dish_id: fourth, quantity: 1 }] });
+    expect(await orderCount(u.userId)).toBe(0);
+  });
   it("keeps the previous cart if the selected replacement has become unsafe", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });

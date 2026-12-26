@@ -337,6 +337,13 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // ============ deterministic gate: a pick from the options listed last turn ============
       const listed = state.choices; state.choices = null;
+      // A delayed reply can arrive after the list has been consumed. Never search or guess a replacement for a lost reference.
+      if (!listed && choiceIndex(userText, 5) !== null && /\bpack\b|पैक|पेक/u.test(userText)) {
+        route = "clarify";
+        sink({ type: "route", route, constraints: state.constraints });
+        say(inUserLanguage(userText, "Which dish and restaurant did you mean? I don't have an active list.", "Kaunsi dish aur restaurant? Abhi koi list active nahi hai.", "कौन सी डिश और किस रेस्टोरेंट से? अभी कोई सूची खुली नहीं है।"));
+        return await finish();
+      }
       if (listed) {
         const prices = listed.dishIds.map((id) => state.seenDishes[id]?.priceInr ?? Infinity);
         const at = wantsCheapest(userText) ? prices.indexOf(Math.min(...prices)) : choiceIndex(userText, listed.dishIds.length);

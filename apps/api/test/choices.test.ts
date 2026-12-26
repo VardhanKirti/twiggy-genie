@@ -44,6 +44,15 @@ describe("dish names as people say them", () => {
 });
 
 describe("spoken picks and cart replacement", () => {
+  it("accepts a spoken request to pack an option without accepting a negation or changing its quantity", () => {
+    for (const phrase of ["चौथ वाला पैक कर दो", "चौथा वाला पैक कर दीजिए", "चौथे वाले पैक करो", "चार वाला पैक कर दो", "chautha wala pack kar do", "4 वाला पैक कर दो"]) {
+      expect(choiceIndex(phrase, 5), phrase).toBe(3);
+    }
+    for (const phrase of ["चौथ वाला पैक मत करो", "चौथ वाला पैक कर दो लेकिन दो प्लेट", "चौथ वाला पैक कर दो और दूसरा भी", "चार प्लेट पैक कर दो", "पैक कर दो", "no fourth one"]) {
+      expect(choiceIndex(phrase, 5), phrase).toBeNull();
+    }
+    expect(choiceIndex("चौथ वाला पैक कर दो", 3)).toBeNull();
+  });
   it("understands clipped or counted positions", () => {
     for (const [t, i] of [["चौथ", 3], ["चार", 3], ["four", 3], ["number तीन", 2], ["चौथा वाला ऐड कर दो", 3]] as const) expect(choiceIndex(t, 5), t).toBe(i);
     for (const t of ["दो बिरयानी", "कर दो", "चार लोग के लिए"]) expect(choiceIndex(t, 5), t).toBeNull();

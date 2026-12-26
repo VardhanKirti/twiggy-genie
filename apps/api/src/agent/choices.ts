@@ -37,17 +37,22 @@ export function pickOptions(results: Found, query: string, maxPriceInr: number):
 // Speech recognition often clips or inflects the word ("चौथ", "चौथी"), so those count too.
 const ORDINALS = [
   "1 1st first pehla pahla pehle pehli १ पहला पहले पहली पहल", "2 2nd second doosra dusra doosre dusri २ दूसरा दूसरे दूसरी दूसर",
-  "3 3rd third teesra tisra teesri ३ तीसरा तीसरे तीसरी तीसर", "4 4th fourth chautha chauthi ४ चौथा चौथे चौथी चौथ",
+  "3 3rd third teesra tisra teesri ३ तीसरा तीसरे तीसरी तीसर", "4 4th fourth chauth chautha chauthe chauthi ४ चौथा चौथे चौथी चौथ",
   "5 5th fifth paanchva panchva paanchvi ५ पांचवां पांचवा पांचवीं पांचवी पाँचवाँ पाँचवा पाँचवीं",
 ].map((w) => w.split(" "));
 /** "चार" or "four" alone is a pick; inside a sentence it is a quantity, and "दो" is also "give". */
 const COUNTS = ["one एक ek", "two दो do", "three तीन teen", "four चार char chaar", "five पांच पाँच paanch panch"].map((w) => w.split(" "));
-const FILLER = new Set(("the one option number no add order please pls i want ill take wala wali vala karo kar do mujhe mera " +
+const FILLER = new Set(("the one option number add order please pls i want ill take wala wali vala karo kar do mujhe mera " +
   "वाला वाली वाले कर करो दो दीजिए नंबर ऐड एड आर्डर ऑर्डर मुझे चाहिए जोड़ जोड़ो डाल डालो jod jodo daal dalo").split(" "));
 
+// Only a complete request to pack the selected dish counts. Keep negations, quantities and other food words intact.
+const PACK_REQUEST = /(?:^| )(?:pack|पैक|पेक) (?:kar do|kar dijiye|kardo|karo|कर दो|कर दीजिए|कर दीजिये|करो)(?= (?:please|pls|जी|कृपया)$|$)/u;
 /** "2", "चार", "the second one", "doosra wala" → its position. Anything that says more than a position returns null and is read normally. */
 export function choiceIndex(text: string, count: number): number | null {
-  const words = text.toLowerCase().replace(/[’']/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const clean = text.toLowerCase().replace(/[’']/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(" ");
+  const words = clean.replace(PACK_REQUEST, "").replace(/^no (?=[1-5१-५](?: |$))/u, "number ").split(" ").filter(Boolean);
+  // A cardinal followed by "wala" refers to the numbered option. "चार प्लेट" is a quantity.
+  if (words.length === 2 && /^(?:wala|wali|vala|वाला|वाली|वाले)$/u.test(words[1]!)) words.pop();
   const position = (lists: string[][], w: string) => lists.findIndex((l) => l.includes(w));
   const alone = words.filter((w) => w !== "number" && w !== "नंबर");
   const spoken = alone.length === 1 ? position(COUNTS, alone[0]!) : -1;

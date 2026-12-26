@@ -187,7 +187,7 @@ export class AiSdkLlm implements LlmClient {
    * on cooldown for as long as the provider asked and the next candidate serves the turn.
    * `streamed()` reports whether partial text already reached the user: after that we must not switch models (it would duplicate output).
    */
-  private async withResilience<T>(role: Role, estTokens: number, fn: (c: ModelConfig) => Promise<T>, streamed: () => boolean = () => false): Promise<T> {
+  private async withResilience<T>(role: Role, estTokens: number, fn: (c: ModelConfig) => Promise<T>, streamed: () => boolean = () => false, signal?: AbortSignal): Promise<T> {
     const attempts: { candidate: string; outcome: string; retryAtMs?: number }[] = [];
     let lastErr: unknown;
     const chain = this.cfg.roles[role];
@@ -207,10 +207,12 @@ export class AiSdkLlm implements LlmClient {
       }
       for (let attempt = 0; attempt < 2; attempt++) {
         const t = Date.now();
+        signal?.throwIfAborted();
         try { const r = await fn(c); return r; }
         catch (e) {
           lastErr = e; logFail(role, c, e, Date.now() - t, attempt);
           this.quota.record(key, 0); // the request reached the provider, so it counts against request caps
+          signal?.throwIfAborted();
           if (streamed()) throw e;   // text already left for the user: switching model now would duplicate it
           const limit = isProviderLimit(e); const argErr = isToolArgError(e); const transient = isTransient(e) || argErr;
           if (argErr && attempt === 1) { attempts.push({ candidate: key, outcome: "bad_tool_call" }); break; } // this generation was invalid; the model is fine, so no cooldown
@@ -270,7 +272,7 @@ export class AiSdkLlm implements LlmClient {
       this.quota.record(candKey(c), usage.inputTokens + usage.outputTokens);
       this.syncFromHeaders(c, (resp as { headers?: Record<string, string> }).headers);
       return { text, toolCalls, responseMessages: resp.messages as ModelMessage[], usage, model: c.model };
-    }, () => streamedText);
+    }, () => streamedText, a.signal);
   }
 
   async object<T>(a: Parameters<LlmClient["object"]>[0] & { schema: z.ZodType<T> }) {
@@ -287,7 +289,7 @@ export class AiSdkLlm implements LlmClient {
       this.quota.record(candKey(c), usage.inputTokens + usage.outputTokens);
       this.syncFromHeaders(c, (r as unknown as { response?: { headers?: Record<string, string> } }).response?.headers);
       return { value: a.schema.parse(r.output), usage, model: c.model };
-    });
+    }, undefined, a.signal);
   }
 }
 /**

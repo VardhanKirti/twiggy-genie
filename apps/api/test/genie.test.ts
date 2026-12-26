@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { ModelMessage } from "ai";
@@ -204,6 +204,59 @@ describe("Genie: confirmation gate is deterministic code, not model behaviour", 
     fresh(); llm.router = () => route("other"); llm.steps = [() => ({ text: "How can I help?" })];
     await turn(u.userId, { conversationId: p.conv, message: "yes" });
     expect(await orderCount(u.userId)).toBe(0);
+  });
+});
+
+describe("Genie: bounded recovery", () => {
+  it.each([
+    ["???", "I didn't understand. Please rephrase."],
+    ["मुझे अ ब", "मुझे समझ नहीं आया। कृपया दूसरे शब्दों में बताइए।"],
+    ["mera ... kya", "Mujhe samajh nahi aaya. Please doosre shabdon mein batao."],
+  ])("asks for a rephrase once for %s", async (message, expected) => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Pune", budget: 500 });
+    llm.router = () => route("clarify");
+    const result = await turn(u.userId, { message });
+    expect(result.text).toBe(expected);
+    expect(result.ev("done")).toHaveLength(1);
+    expect(llm.calls.length).toBe(message === "???" ? 0 : 1);
+    expect(await orderCount(u.userId)).toBe(0);
+  });
+
+  it("stops repeated searches even with reordered arguments and accepts the next turn", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Pune", budget: 500 });
+    llm.router = () => route("browse");
+    llm.steps = [
+      () => ({ toolCalls: [call("search_restaurants", { query: "rice", limit: 3 })] }),
+      () => ({ toolCalls: [call("search_restaurants", { limit: 3, query: "rice" })] }),
+    ];
+    const result = await turn(u.userId, { message: "show rice" });
+    expect(result.ev("tool").filter(t => t.name === "search_restaurants" && t.status === "start")).toHaveLength(1);
+    expect(result.text).toContain("Please rephrase");
+    llm.router = () => route("clarify", { question: "Which cuisine?" });
+    expect((await turn(u.userId, { conversationId: result.conv, message: "something tasty" })).text).toBe("Which cuisine?");
+  });
+
+  it("ends a stalled model call after an add without retrying or placing an order", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    llm.steps.length = 3;
+    const step = llm.step.bind(llm);
+    const mocked = vi.spyOn(llm, "step").mockImplementation(req => llm.steps.length ? step(req) : new Promise(() => {}));
+    deps.modelTimeoutMs = 750;
+    try {
+      const result = await turn(u.userId, { message: "order the masala dosa from R001" });
+      expect(result.text).toContain("took too long");
+      expect(result.ev("cart")).toHaveLength(1);
+      expect(result.ev("preview")).toHaveLength(0);
+      expect(result.ev("done")).toHaveLength(1);
+      expect(await orderCount(u.userId)).toBe(0);
+    } finally {
+      mocked.mockRestore();
+      delete deps.modelTimeoutMs;
+    }
   });
 });
 

@@ -29,9 +29,9 @@ export class McpSession {
     return new McpSession(client, tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema as Record<string, unknown> })));
   }
 
-  async call(name: string, args: Record<string, unknown>, opts: { readOnly?: boolean } = {}): Promise<McpResult> {
+  async call(name: string, args: Record<string, unknown>, opts: { readOnly?: boolean; signal?: AbortSignal } = {}): Promise<McpResult> {
     const attempt = async (): Promise<McpResult> => {
-      const r = (await this.client.callTool({ name, arguments: args }, undefined, { timeout: 25_000 })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { type: string; text?: string }[] };
+      const r = (await this.client.callTool({ name, arguments: args }, undefined, { timeout: 25_000, ...(opts.signal && { signal: opts.signal }) })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { type: string; text?: string }[] };
       if (r.isError) return { ok: false, error: parseToolError(r) };
       return { ok: true, data: r.structuredContent ?? {} };
     };
@@ -39,7 +39,7 @@ export class McpSession {
     catch (e) {
       if (process.env.MCP_DEBUG) console.error("MCPDBG", name, JSON.stringify(args).slice(0, 300), String((e as Error).message).slice(0, 200));
       // Only read-only calls are retried on transport failure; a mutation's outcome is unknown and must be reconciled by the caller.
-      if (opts.readOnly) { try { return await attempt(); } catch { /* fallthrough */ } }
+      if (opts.readOnly && !opts.signal?.aborted) { try { return await attempt(); } catch { /* fallthrough */ } }
       return { ok: false, error: { code: "TRANSPORT_ERROR", message: `Could not reach the ordering service (${(e as Error).message.slice(0, 400)}).` } };
     }
   }

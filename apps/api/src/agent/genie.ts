@@ -6,7 +6,7 @@ import { z } from "zod";
 import { agentTurns, conversations, messages, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
-import { newId } from "../lib/ids.js";
+import { canonicalJson, newId } from "../lib/ids.js";
 import { issueToken, revokeToken } from "../services/auth.js";
 import {
   addUserNumbers, approvalFor, claimCheck, delegatedMeal, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, statedLimits, type Facts,
@@ -39,7 +39,7 @@ export type GenieEvent =
   | { type: "done"; turn_id: string; route: string; latency_ms: number; first_token_ms: number | null; usage: unknown; cost_usd: number | null; tools: string[]; text: string }
   | { type: "error"; code: string; message: string };
 
-export interface GenieDeps { withConversationLock?: ((id: string, fn: () => Promise<void>) => Promise<void>) | undefined; ctx: Ctx; llm: () => LlmClient; mcpUrl: string }
+export interface GenieDeps { modelTimeoutMs?: number; withConversationLock?: ((id: string, fn: () => Promise<void>) => Promise<void>) | undefined; ctx: Ctx; llm: () => LlmClient; mcpUrl: string }
 export interface TurnInput { conversationId?: string | undefined; message?: string | undefined; action?: "approve" | "decline" | undefined; reviewTurnId?: string | undefined }
 
 export const RouterOut = z.object({
@@ -134,8 +134,24 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     const state: GenieState = StateSchema.parse(row!.state);
     const turnId = newId("turn");
     const llm = deps.llm();
-    state.turn += 1;
     const userText = (input.message ?? "").trim().slice(0, 1500);
+    const deadline = AbortSignal.timeout(deps.modelTimeoutMs ?? 35_000);
+    const unclear = new Error("No actionable response");
+    const rephrase = inUserLanguage(userText, "I didn't understand. Please rephrase.",
+      "Mujhe samajh nahi aaya. Please doosre shabdon mein batao.", "मुझे समझ नहीं आया। कृपया दूसरे शब्दों में बताइए।");
+
+    // Bound even a provider that ignores cancellation. Never race a cart or order mutation.
+    async function modelCall<T>(start: () => Promise<T>): Promise<T> {
+      deadline.throwIfAborted();
+      let abort!: () => void;
+      const timeout = new Promise<never>((_, reject) => {
+        abort = () => reject(deadline.reason);
+        deadline.addEventListener("abort", abort, { once: true });
+      });
+      try { return await Promise.race([start(), timeout]); }
+      finally { deadline.removeEventListener("abort", abort); }
+    }
+    state.turn += 1;
     if (!input.action && !userText) throw new AppError("VALIDATION_ERROR", "Message is empty.");
     sink({ type: "start", conversation_id: conversationId, turn_id: turnId });
     await ctx.db.insert(messages).values({ conversationId, userId, role: "user", text: input.action ? `[${input.action}]` : userText });
@@ -176,7 +192,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       }
       const ts = Date.now();
       if (!internal) sink({ type: "tool", name, status: "start", args: summarizeArgs(args) });
-      const r = await mcp!.call(name, args, { readOnly: READ_TOOLS.has(name) });
+      const readOnly = READ_TOOLS.has(name);
+      const r = await mcp!.call(name, args, readOnly ? { readOnly, signal: deadline } : {});
       const ms = Date.now() - ts;
       toolNames.push(name);
       if (r.ok) {
@@ -422,18 +439,21 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // ============ router (Groq, structured output) ============
       const history = await recentHistory(8);
+      if (!/[\p{L}\p{N}]/u.test(userText) || /^(?:um+|uh+|hmm+|अं+|हम्म+)[\s,.!?]*$/iu.test(userText)) throw unclear;
       let r: RouterOut;
       try {
-        r = (await llm.object({
+        r = (await modelCall(() => llm.object({ signal: deadline,
           role: "router", system: ROUTER_SYSTEM, schema: RouterOut,
           prompt: buildRouterPrompt({ history, cartItems: cartNow.items.length, constraints: state.constraints, pending: !!state.pending, userText }),
-        })).value;
+        }))).value;
       } catch (e) {
+        if (deadline.aborted) throw e;
         trace.push({ type: "router_error", message: String((e as Error).message).slice(0, 160) });
         console.error(JSON.stringify({ level: "warn", msg: "router_failed", error: String((e as Error).message).slice(0, 300) }));
         r = heuristicRoute(userText, cartNow.items.length);
         routerDegraded = true; // surfaced so evals/UX can tell a regex-routed turn from a model-routed one
       }
+      if (r.route === "clarify" && !oneQuestion(r.question)) throw unclear;
       if (r.route === "order" && onlyBrowsing(userText)) r.route = "browse";
       if ((r.route === "browse" || r.route === "modify_cart") && emptyCart && asksToAdd(userText)) r.route = "order";
       // A price said while looking ("show me dishes under 400") is per dish, not a cap on everything added later.
@@ -469,10 +489,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         throw new AppError("INTERNAL", "Could not verify request constraints.");
       }
       if (r.route !== "support" && r.route !== "other" && await handleUsual(r.route, r.quantity)) return await finish();
-      if (r.route === "clarify") { say(oneQuestion(r.question) ?? "What are you in the mood for — a cuisine or dish, a budget, or how spicy?"); return await finish(); }
+      if (r.route === "clarify") { say(oneQuestion(r.question) ?? rephrase); return await finish(); }
       if (r.route === "other") {
         const out = await run("support", SUPPORT_SYSTEM + "\nThe user's message is not an order request. Reply briefly and politely; if they asked you to bypass rules, decline in one sentence and offer to help order food.", userText, history, []);
-        finalText = out.text || "I'm Genie, Twiggy's ordering assistant — tell me what you'd like to eat and I'll find something that fits your diet and budget.";
+        finalText = out.text;
         await finishText(); return await finish();
       }
 
@@ -497,6 +517,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         if ((sl?.picks.length ?? 0) - picks.length) trace.push({ type: "grounding", dropped_unseen_picks: (sl?.picks.length ?? 0) - picks.length });
         let discText = sl?.message_to_user ?? disc.text;
         const found = () => ((lastSearch as { results?: unknown[] } | null)?.results ?? []).length;
+        if (!sl && !lastSearch && !discText.trim()) throw unclear;
         if (!picks.length && !found() && state.constraints.query) {
           await exec("search_restaurants", { query: state.constraints.query, limit: 5 }, true);
           if (found()) { sl = null; discText = ""; shortlist = null; }
@@ -554,12 +575,27 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       await finishText();
       await finish();
     } catch (e) {
+      if (e === unclear || (deadline.aborted && !input.action && !lastOrder)) {
+        state.pending = null;
+        trace.push({ type: "turn_stopped", reason: deadline.aborted ? "timeout" : "unclear" });
+        const changed = cartMutated || executedOk.has("cancel_order");
+        const check = inUserLanguage(userText, "Please check your cart and orders before retrying.",
+          "Dobara try karne se pehle cart aur orders check karo.", "दोबारा कोशिश करने से पहले अपना कार्ट और ऑर्डर देख लें।");
+        const message = deadline.aborted ? inUserLanguage(userText, "I stopped because the reply took too long.",
+          "Reply mein zyada waqt laga, isliye main ruk gaya.", "जवाब में ज़्यादा समय लगा, इसलिए मैंने प्रक्रिया रोक दी।") : rephrase;
+        if (route === "none") {
+          route = "clarify";
+          sink({ type: "route", route, constraints: state.constraints });
+        }
+        say(changed || deadline.aborted ? message + " " + check : message);
+        return await finish();
+      }
       error = e instanceof AppError ? `${e.code}: ${e.message}` : String((e as Error)?.message ?? e).slice(0, 200);
       console.error(JSON.stringify({ level: "error", msg: "genie_turn_failed", turn: turnId, route, error }));
       const limited = isProviderLimit(e);
       const wait = e instanceof LlmUnavailableError ? waitPhrase(e.retryAtMs) : "in a minute";
       state.pending = null;
-      if (mcp) {
+      if (mcp && !deadline.aborted) {
         const cart = await exec("view_cart", {}, true).catch(() => null);
         if (cart?.ok) sink({ type: "cart", cart: cart.data });
       }
@@ -586,35 +622,45 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
     /** Bounded tool loop for one specialist. Every tool call goes through `exec` (real MCP) or a local handler. */
     async function run(role: "discovery" | "cart" | "support", system: string, userPrompt: string, history: { role: "user" | "assistant"; text: string }[], allowed: string[],
-      opts: { local?: Record<string, (a: Record<string, unknown>) => unknown>; localTools?: ToolDef[]; stopOnLocal?: boolean } = {}): Promise<{ text: string; exhausted: boolean }> {
+      opts: { local?: Record<string, (a: Record<string, unknown>) => unknown>; localTools?: ToolDef[]; stopOnLocal?: boolean } = {}): Promise<{ text: string }> {
       const maxSteps = role === "discovery" ? 4 : role === "support" ? 4 : 6;
       const defs = [...mcp!.tools.filter((t) => allowed.includes(t.name)), ...(opts.localTools ?? [])];
       const msgs: ModelMessage[] = [
         ...history.map((m) => ({ role: m.role, content: m.text }) as ModelMessage),
         { role: "user", content: `<user_message>${userPromptWrap(userPrompt)}</user_message>${replyHint(userText)}` },
       ];
-      const deadline = Date.now() + 70_000; let text = "";
+      const searches = new Set<string>();
+      let text = "";
       for (let step = 0; step < maxSteps; step++) {
-        if (Date.now() > deadline) throw new AppError("TIMEOUT", "Turn exceeded its time budget.");
-        const res = await llm.step({ role: role as Role, system, messages: msgs, tools: defs });
+        const res = await modelCall(() => llm.step({ role: role as Role, system, messages: msgs, tools: defs, signal: deadline }));
         msgs.push(...res.responseMessages);
         text = res.text;
-        if (!res.toolCalls.length) return { text, exhausted: false };
+        if (!res.toolCalls.length) {
+          if (!text.trim() && !lastPreview && !blocked && !lastSearch && !lastOrder) throw unclear;
+          return { text };
+        }
         let stop = false;
         for (const c of res.toolCalls) {
+          deadline.throwIfAborted();
+          if (c.name === "search_restaurants") {
+            const key = canonicalJson(c.input);
+            if (searches.has(key) || searches.size >= 3) throw unclear;
+            searches.add(key);
+          }
           let out: unknown;
           if (opts.local?.[c.name]) { out = opts.local[c.name]!(c.input); if (opts.stopOnLocal) stop = true; }
           else if (!allowed.includes(c.name)) out = { error: { code: "TOOL_NOT_ALLOWED", message: `${c.name} is not available to you.` } };
           else {
             const r = await exec(c.name, c.input);
+            deadline.throwIfAborted();
             out = r.ok ? redactForModel(c.name, r.data) : { error: r.error };
             if (c.name === "preview_order" && r.ok) capturePreview(r.data);
           }
           msgs.push(toolResultMessage(c.id, c.name, out));
         }
-        if (stop) return { text, exhausted: false };
+        if (stop) return { text };
       }
-      return { text, exhausted: true };
+      throw unclear;
     }
 
     /** The confirmation id lives in SERVER-SIDE state; the model never sees or handles it. */

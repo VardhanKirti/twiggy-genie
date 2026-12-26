@@ -47,7 +47,8 @@ export function applyEvent(m: AssistantMsg, e: GenieEvent, now = Date.now()): As
     case "confirm_again": return { ...m, confirmAgain: e.total_inr };
     case "offer": return { ...m, offer: { dish_id: e.dish_id, name: e.name, restaurant: e.restaurant, price_inr: e.price_inr, quantity: e.quantity, requested: e.requested } };
     case "order": return { ...m, order: e.order };
-    case "error": return { ...m, error: { code: e.code, message: e.message }, done: true };
+    case "error": return { ...m, tools: m.tools.map((step) =>
+      step.status === "running" ? { ...step, status: "error", code: e.code } : step), error: { code: e.code, message: e.message }, done: true };
     case "done": return { ...m, done: true, turnId: e.turn_id, latency_ms: e.latency_ms };
     default: return m;
   }
@@ -78,11 +79,18 @@ export interface ChatInput { conversation_id?: string | undefined; message?: str
 
 /** POSTs a turn and yields events. Network/HTTP failures surface as a final `error` event (never a thrown, half-rendered state). */
 export async function* streamChat(input: ChatInput, signal: AbortSignal): AsyncGenerator<GenieEvent> {
+  // A silent connection must release the composer even if the server never closes it.
+  const timeout = AbortSignal.timeout(50_000);
+  const requestSignal = AbortSignal.any([signal, timeout]);
   let res: Response;
   try {
-    res = await fetch("/api/genie/chat", { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/event-stream", "X-Twiggy-CSRF": "1" }, body: JSON.stringify(input) });
-  } catch (e) {
-    if ((e as Error).name === "AbortError") return;
+    res = await fetch("/api/genie/chat", { method: "POST", signal: requestSignal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/event-stream", "X-Twiggy-CSRF": "1" }, body: JSON.stringify(input) });
+  } catch {
+    if (signal.aborted) return;
+    if (timeout.aborted) {
+      yield { type: "error", code: "TIMEOUT", message: "Genie took too long. Check your cart and orders before trying again." };
+      return;
+    }
     yield { type: "error", code: "NETWORK", message: "Can't reach Genie. Check your connection and try again." }; return;
   }
   if (!res.ok || !res.body) {
@@ -90,18 +98,28 @@ export async function* streamChat(input: ChatInput, signal: AbortSignal): AsyncG
     try { const j = await res.json(); if (j?.error) { message = j.error.message; code = j.error.code; } } catch { /* keep default */ }
     yield { type: "error", code, message }; return;
   }
-  const parse = sseParser(); const reader = res.body.getReader(); const dec = new TextDecoder(); let finished = false;
+  const parse = sseParser(); const reader = res.body.getReader(); const dec = new TextDecoder();
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       for (const ev of parse(dec.decode(value, { stream: true }))) {
-        try { const e = JSON.parse(ev.data) as GenieEvent; if (e.type === "done" || e.type === "error") finished = true; yield e; } catch { /* ignore malformed frame */ }
+        let event: GenieEvent;
+        try { event = JSON.parse(ev.data) as GenieEvent; } catch { continue; }
+        if (!event?.type) continue;
+        yield event;
+        if (event.type === "done" || event.type === "error") return;
       }
     }
-  } catch (e) {
-    if ((e as Error).name === "AbortError") return;
-    yield { type: "error", code: "STREAM_INTERRUPTED", message: "The connection dropped mid-answer. Your cart and any order are exactly as the cards show; ask again if unsure." }; return;
+  } catch {
+    if (signal.aborted) return;
+    if (timeout.aborted) {
+      yield { type: "error", code: "TIMEOUT", message: "Genie took too long. Check your cart and orders before trying again." };
+      return;
+    }
+    yield { type: "error", code: "STREAM_INTERRUPTED", message: "The connection dropped mid-answer. Check your cart and orders before trying again." }; return;
+  } finally {
+    void reader.cancel().catch(() => undefined);
   }
-  if (!finished) yield { type: "error", code: "STREAM_INTERRUPTED", message: "The answer ended early. Nothing is lost: check your cart, then ask again if needed." };
+  if (!signal.aborted) yield { type: "error", code: "STREAM_INTERRUPTED", message: "The answer ended early. Check your cart and orders before trying again." };
 }

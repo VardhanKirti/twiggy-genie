@@ -95,11 +95,11 @@ export const queryPrice = (q: string): number | undefined => {
 /** Strip noise and any word that merely names an allergen the user already excludes ("gluten free"). egg stays: "egg curry" is a dish. */
 export function queryTokens(q: string, excluded: readonly string[]): string[] {
   const names = q.replace(/\bi['’]m\b/gi, "I am")
-    .replace(/\b(?:i\s+have\s+)?(?:a\s+)?(?:(?:serious|severe|mild)\s+)?allerg(?:y|ies)\s+to\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
+    .replace(/\b(?:i\s+have\s+)?(?:a\s+)?(?:(?:serious|severe|mild|highly)\s+)?(?:allerg(?:y|ies|ic)|anaphylaxis)\s+to\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
     .replace(/\b[\p{L}\p{M}_-]+(?:\s+(?:aur|and)\s+[\p{L}\p{M}_-]+)*\s+se\s+allergy\b/giu, " ")
     .replace(/\b(?:my\s+)?(?:budget|total)\s*(?:is\s*)?(?:only\s*)?(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi, " ")
     .replace(/\b(?:no|without|avoid|exclude|allergic to|allergy to)\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
-    .replace(/\b[\p{L}\p{M}_-]+(?:\s+|-)(?:allergy|intolerant|free)\b/giu, " ");
+    .replace(/\b[\p{L}\p{M}_-]+(?:\s+|-)(?:allergy|anaphylaxis|intolerant|free)\b/giu, " ");
   return tokens(names.replace(ETA_PHRASE, " ").replace(PRICE_PHRASE, " ").replace(PARTY_PHRASE, " ").replace(DIET_PHRASE, " ")).filter((t) => !QUERY_NOISE.has(t) && !SORT_WORDS[t] && t !== "top" && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))))
     .map((t) => {
       const one = t.length > 3 ? t.replace(/(?<=ch|sh)es$|s$/, "") : t;

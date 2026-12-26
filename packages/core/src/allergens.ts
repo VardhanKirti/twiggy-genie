@@ -38,7 +38,7 @@ export interface NormalizedAllergens {
 /** "I have no allergies", not an allergen. */
 const NONE = new Set(["none", "nothing", "nil", "na", "n/a", "no allergy", "no allergies", "no known allergies"]);
 /** Words around an allergen that do not change which one is meant: "severe peanut allergy" → "peanut". */
-const FILLER = /\b(severe|mild|serious|allergy|allergies|allergic|intolerance|intolerant|free|products?|any|all|to|no|avoid|a|an|i|am|have)\b/g;
+const FILLER = /\b(severe|mild|serious|highly|anaphylaxis|anaphylactic|allergy|allergies|allergic|intolerance|intolerant|free|products?|any|all|to|no|avoid|a|an|i|am|have)\b/g;
 
 function lookup(term: string): Allergen[] | undefined {
   const hit = ALIASES[term] ?? ALIASES[term.replace(/[ -]/g, "_")];

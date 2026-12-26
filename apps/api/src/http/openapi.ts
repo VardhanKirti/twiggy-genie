@@ -22,7 +22,7 @@ const ROUTES: Route[] = [
   { m: "get", p: "/ready", tag: "Ops", sum: "Readiness probe (database reachable and dataset seeded); 503 when unavailable", auth: "none" },
   { m: "get", p: "/openapi.json", tag: "Ops", sum: "This document", auth: "none" },
   { m: "post", p: "/api/eval/token", tag: "Evaluation", sum: "Create a fresh isolated evaluation user and return its MCP bearer token (required contract)", auth: "none", body: EvalTokenInput, ok: "`{ token }`" },
-  { m: "post", p: "/mcp", tag: "MCP", sum: "MCP Streamable HTTP endpoint (stateless, JSON-RPC over POST). Bearer token required. Tools: see /api/tools or tools/list", auth: "bearer", body: { type: "object", description: "JSON-RPC 2.0 request (initialize, tools/list, tools/call, ...)" } },
+  { m: "post", p: "/mcp", tag: "MCP", sum: "MCP Streamable HTTP endpoint (JSON-RPC over POST, optional sessions for approval forms). Bearer token required. Tools: see /api/tools or tools/list", auth: "bearer", body: { type: "object", description: "JSON-RPC 2.0 request (initialize, tools/list, tools/call, ...)" } },
   { m: "get", p: "/.well-known/oauth-protected-resource", tag: "OAuth", sum: "Which authorization server protects /mcp (RFC 9728)", auth: "none" },
   { m: "get", p: "/.well-known/oauth-protected-resource/mcp", tag: "OAuth", sum: "Same, at the path-specific location", auth: "none" },
   { m: "get", p: "/.well-known/oauth-authorization-server", tag: "OAuth", sum: "Authorization server metadata (RFC 8414)", auth: "none" },

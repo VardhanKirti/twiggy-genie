@@ -8,7 +8,7 @@ No row is marked ☑ without executed evidence. Source of truth precedence: `ENG
 | Req | Requirement | Planned implementation | Acceptance criteria | Evidence | Status |
 |---|---|---|---|---|---|
 | C1 | `POST /api/eval/token` `{diet,allergens,city,budget}` → `{token}`; fresh user per call; token = MCP bearer | `apps/api` route; creates isolated eval user + hashed bearer token; city-centroid address | 2 calls → 2 distinct users; token works on `/mcp`; invalid body → 400 | — | ☑ |
-| C2 | MCP at `/mcp`, Streamable HTTP, bearer per user | official `@modelcontextprotocol/sdk`, stateless per-request transport | Inspector + SDK client list/call tools; no/invalid token → 401 | — | ☑ (SDK client + Inspector CLI; Claude Desktop/Cursor not tried) |
+| C2 | MCP at `/mcp`, Streamable HTTP, bearer per user | official `@modelcontextprotocol/sdk`, stateless per-request transport with optional form sessions | Inspector + SDK client list/call tools; no/invalid token → 401 | — | ☑ (SDK client + Inspector CLI; Claude Desktop/Cursor not tried) |
 | C3 | 8 tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order` | zod in/out schemas, annotations, error codes | contract tests per tool; `get_menu(R001)`, `add_to_cart(D0001)` work | — | ☑ |
 | C4 | IDs preserved (R001–R120, D0001–D3000) | idempotent seed from JSON | row counts + checksum test | — | ☑ |
 | C5 | Public GitHub repo created after brief unlock | **user action** (needs their GitHub) | — | — | ☐ (needs the owner) |

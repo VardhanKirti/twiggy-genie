@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { rejectApproval } from "../services/checkout.js";
 import { rememberRequest, rememberSearch } from "../services/cart.js";
 import { auditEvents } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
@@ -132,8 +133,22 @@ export function createMcpServer(ctx: Ctx, caller: Caller): McpServer {
       inputSchema: z.looseObject(op.input),
       outputSchema: op.output as z.ZodObject<z.ZodRawShape>,
       annotations: { readOnlyHint: op.kind === "read" && op.name !== "search_restaurants", destructiveHint: op.kind === "destructive", idempotentHint: op.idempotent, openWorldHint: false, title: op.title },
-    }, (async (args: unknown) => {
-      const r = await executeFromAssistant(ctx, op, caller, args);
+    }, (async (args: unknown, extra: { requestId: string | number; signal: AbortSignal }) => {
+      let r = await executeFromAssistant(ctx, op, caller, args);
+      if (!r.ok && ctx.mcpApproval === "form" && op.name === "place_order" && r.error.details.request_form === true) {
+        const details = r.error.details;
+        const answer = await server.server.elicitInput({
+          mode: "form",
+          message: `Approve the simulated order from ${details.restaurant} for ${(details.items as string[]).join(", ")} at ₹${details.total_inr}? This exceeds ${(details.required as string[]).map(k => k === "high_value" ? "₹2,000" : "your default budget").join(" and ")}.`,
+          requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve this exact order" } }, required: ["approve"] },
+        }, { relatedRequestId: extra.requestId, signal: extra.signal, timeout: 60_000 }).catch(() => null);
+        if (answer?.action === "accept" && answer.content?.approve === true && !extra.signal.aborted)
+          r = await executeFromAssistant({ ...ctx, mcpApproval: "accepted" }, op, caller, args);
+        else {
+          await rejectApproval(ctx, caller.userId, (args as { confirmation_id: string }).confirmation_id);
+          r = { ok: false, status: 409, error: { code: "ACKNOWLEDGEMENT_REQUIRED", message: "The form was declined, cancelled or unavailable. Request a new preview before retrying.", details: {} } };
+        }
+      }
       if (r.ok) return { content: [{ type: "text" as const, text: JSON.stringify(r.data) }], structuredContent: r.data as Record<string, unknown>, _meta: { correlation_id: caller.correlationId } };
       const payload = { error: { ...r.error, correlation_id: caller.correlationId } };
       // Error results carry the machine-readable payload as JSON in `content` and deliberately NO structuredContent:

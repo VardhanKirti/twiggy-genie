@@ -99,7 +99,9 @@ Run `pnpm --filter @twiggy/web e2e genie.spec.ts bonus.spec.ts oauth.spec.ts sha
 
 ### Who approves an over-limit order
 
-Orders above ₹2,000 or above the profile budget are always refused on the first `place_order`. For an assistant connected by **signing in (OAuth)**, the `acknowledge_*` flags are not enough: the person taps **Approve** on `/approve` in the website, which needs their browser session, so no model and no bearer token can do it. Test tokens have no person behind them, so there the flags work after the first refusal.
+The first `place_order` above ₹2,000 or the default budget is always refused. Signed-in assistants need the person's approval on `/approve`. The browser session must belong to that user.
+
+For isolated evaluation tokens, the second call must include the relevant `acknowledge_*` flags. Clients that negotiate MCP form elicitation show the restaurant, items and total for a separate yes. Declining or cancelling invalidates that preview. Other clients must include the `approval_code` from the refusal and obtain the user's consent before retrying. A test client controls its own form responses and can read the code, so neither proves human identity.
 
 ## Quickstart
 ```powershell
@@ -130,7 +132,7 @@ curl -s -X POST http://localhost:3001/api/eval/token -H 'content-type: applicati
 `diet`: veg | jain | eggetarian | nonveg · `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune · `budget`: ₹ (optional).
 
 ## MCP
-Endpoint `POST /mcp` (stateless Streamable HTTP, `Authorization: Bearer <token>` required; GET/DELETE → 405).
+Endpoint `POST /mcp` (Streamable HTTP, `Authorization: Bearer <token>` required. Form-capable evaluation clients negotiate a session. Other clients use stateless POST).
 Mandatory tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order`. Extras: `update_cart_item, remove_from_cart, replace_cart_item, switch_restaurant, clear_cart, list_orders, get_profile`.
 
 Pass `max_price_inr` for an individual dish ceiling and `max_total_inr` for the whole order. Both apply to cart changes and checkout. Pass `max_eta_minutes` with cart mutations and preview when the user gives a delivery deadline. The server checks the whole cart, including kitchen overhead, and returns `ETA_EXCEEDED` if it cannot meet that limit. Search and menus also honor remembered exclusions and limits. To switch restaurants after explicit consent, pass the cart's current `version` as `expected_version` to `switch_restaurant` along with `dish_id` and `quantity`. A stale version or rejected dish leaves the original items intact.

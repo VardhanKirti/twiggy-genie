@@ -43,6 +43,11 @@ describe("allergens: blank and unknown input", () => {
     expect(r.canonical).toContain("peanut");
     expect(r.unknown).toEqual(["kryptonite"]);
   });
+  it("recognises severe allergy descriptions and still blocks unknown foods", () => {
+    for (const term of ["peanut anaphylaxis", "highly allergic to peanuts", "anaphylactic peanut allergy"])
+      expect(normalizeAllergens([term])).toEqual({ canonical: ["peanut"], unknown: [] });
+    expect(normalizeAllergens(["highly allergic to sesame"]).unknown).toHaveLength(1);
+  });
   it("normalizes case, spacing and separators", () => {
     expect(normalizeAllergens(["TREE  nut"]).canonical).toEqual(normalizeAllergens(["tree_nut"]).canonical);
   });

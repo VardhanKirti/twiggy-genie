@@ -31,7 +31,7 @@ external MCP client are **untrusted**. The only trusted components are the authe
 
 ## Approval held by a person
 
-For OAuth-connected assistants, an order that needs extra consent is placed only after `POST /api/approvals/{id}` from the person's browser session (cookie, CSRF header and origin check; bearer tokens are rejected). The approval is bound to the same confirmation, so a changed cart, price or profile voids it. Tests: `apps/api/test/approval.test.ts`. Limits: ordinary orders under the limits still rely on the assistant asking first, and eval tokens keep the flag-based second step.
+For assistants connected with a user or OAuth token, an order that needs extra consent is placed only after `POST /api/approvals/{id}` from the person's browser session (cookie, CSRF header and origin check; bearer tokens are rejected). The approval is bound to the same confirmation, so a changed cart, price or profile voids it. Tests: `apps/api/test/approval.test.ts`. The bearer-accessible web tool route enforces the same approval rules.
 
 ## Known limitations (honest)
 * Allergen filtering uses dataset metadata. It is **not** a guarantee against real-world cross-contamination and the UI says so.
@@ -39,7 +39,7 @@ For OAuth-connected assistants, an order that needs extra consent is placed only
 * `POST /api/eval/token` is intentionally open (it is the required test contract); it is rate-limited and creates only isolated, token-only users.
 * Verified with a real client: Claude Code. Claude Desktop, ChatGPT and Cursor have **not** been verified.
 * A stated budget can be raised by sending `replace_max_total`, which is meant for "the user just said a new number". The server cannot check that they did; the order summary still shows the total for approval.
-* An outside assistant that holds a confirmation id can retry with the acknowledgement flags without asking its user; the server cannot prove a human turn.
+* Evaluation clients must answer the negotiated form or return a preview-specific challenge with the flags. They can still simulate consent. The server cannot prove a human turn from an evaluation token. Ordinary orders also rely on the client asking first.
 * Anyone can register an OAuth app under any name; the consent page shows the return address and warns when it is not a familiar one.
 * The server trusts forwarded client addresses (it sits behind a proxy), so per-address rate limits can be dodged by a caller that spoofs them.
 * Concurrency guarantees were exercised on PGlite (single connection). Re-verify on PostgreSQL (CI job provided).

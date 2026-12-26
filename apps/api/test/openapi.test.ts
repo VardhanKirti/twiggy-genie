@@ -24,7 +24,7 @@ describe("OpenAPI document", () => {
   });
 
   it("documents exactly the routes that are registered (no drift in either direction)", () => {
-    // GET/DELETE /mcp only answer 405 (stateless transport); they are described on POST /mcp.
+    // GET/DELETE /mcp manage negotiated sessions and are described on POST /mcp.
     const registered = new Set(app.routeTable.filter((r) => !["GET /mcp", "DELETE /mcp"].includes(r)));
     expect(registered.size, "route table must not be empty").toBeGreaterThan(30);
     const documented = new Set(documentedRoutes());

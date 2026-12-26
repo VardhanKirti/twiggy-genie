@@ -18,7 +18,7 @@ export function statedLimits(text: string) {
   const allergies = new Set<string>();
   const ingredients = new Set<string>();
   // "doodh ki allergy", "peanut se bahut allergy", "मूंगफली की एलर्जी": the little words in between are not the allergen.
-  const mentions = /(?:^|[\s,])([\p{L}\p{M}_-]+(?:\s+nuts?)?)(?:\s+(?:ki|ka|ke|se|की|का|के|से))?(?:\s+(?:bahut|zyada|बहुत|ज़्यादा))?\s*(?:-\s*|\s+)(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|free|एलर्जी)(?=$|[^\p{L}\p{M}])/gu;
+  const mentions = /(?:^|[\s,])([\p{L}\p{M}_-]+(?:\s+nuts?)?)(?:\s+(?:ki|ka|ke|se|की|का|के|से))?(?:\s+(?:bahut|zyada|बहुत|ज़्यादा))?\s*(?:-\s*|\s+)(?:allerg(?:y|ies|ic)|anaphylaxis|intoleran(?:t|ce)|free|एलर्जी)(?=$|[^\p{L}\p{M}])/gu;
   for (const m of words.matchAll(mentions)) {
     const term = m[1]!;
     // The allergy suffix applies to the whole coordinated list, not just its last noun.
@@ -37,8 +37,8 @@ export function statedLimits(text: string) {
     if (known.length) known.forEach(a => allergies.add(a));
     else if (UNLABELLED_FOODS.test(term) && !/\bfree\b/.test(m[0])) allergies.add(term);
   }
-  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|aur|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
-  const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
+  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|anaphylaxis to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|aur|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
+  const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|anaphylaxis to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
     prefix + " " + list.replace(/(?:,|\b(?:and|aur)\b|&|और)\s*(?=(?:tree nuts?|peanuts?|nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp|sesame|mustard|fish|cashews?|almonds?|groundnuts?|moongphali|moongfali|mungfali|doodh|dahi|badam|kaju)\b)/gu, ` ${prefix} `));
   for (const m of joined.matchAll(exclusions)) {
     const phrase = m[2]!.split(/\s+(?:in|on|for|please|and|but|with|under|below|within|no|without|avoid|exclude)\b/)[0]!;

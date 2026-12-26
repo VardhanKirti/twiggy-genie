@@ -1,3 +1,4 @@
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -70,6 +71,71 @@ describe("MCP transport & auth", () => {
     expect(tools.find((t) => t.name === "view_cart")!.annotations!.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "cancel_order")!.annotations!.destructiveHint).toBe(true);
     await c.close();
+  });
+});
+
+describe("extra approval over MCP", () => {
+  const profile = { city: "Bengaluru", diet: "veg", budget: 1 };
+  async function prepare(c: Client) {
+    expect((await call(c, "add_to_cart", { dish_id: "D0001" })).isError).toBeFalsy();
+    const p = (await call(c, "preview_order")).structuredContent!;
+    return { confirmation_id: p.confirmation_id, acknowledge_default_budget: true };
+  }
+
+  it("refuses flag-only retries on both bearer routes and binds the challenge to the preview", async () => {
+    const bearer = (await token(profile)).body.token!;
+    const c = await client(bearer);
+    try {
+      const input = await prepare(c);
+      const refusal = await call(c, "place_order", input);
+      const code = refusal.structuredContent!.error.details.approval_code;
+      expect(code).toHaveLength(24);
+      expect((await call(c, "place_order", input)).isError).toBe(true);
+      const web = await app.inject({ method: "POST", url: "/api/tools/place_order", headers: { authorization: "Bearer " + bearer }, payload: input });
+      expect(web.json().error.code).toBe("ACKNOWLEDGEMENT_REQUIRED");
+      const next = { ...input, confirmation_id: (await call(c, "preview_order")).structuredContent!.confirmation_id };
+      const refused = await call(c, "place_order", { ...next, approval_code: code });
+      expect(refused.isError).toBe(true);
+      expect((await call(c, "place_order", { ...next, approval_code: code })).isError).toBe(true);
+      const approved = { ...next, approval_code: refused.structuredContent!.error.details.approval_code };
+      expect((await call(c, "place_order", approved)).structuredContent!.status).toBe("PLACED");
+      expect((await call(c, "place_order", approved)).isError).toBe(true);
+    } finally { await c.close(); }
+  });
+
+  it("asks through a negotiated form and refuses a negative answer", async () => {
+    const bearer = (await token(profile)).body.token!;
+    const c = new Client({ name: "form-test", version: "1" }, { capabilities: { elicitation: { form: {} } } });
+    let approve = false;
+    let prompts = 0;
+    c.setRequestHandler(ElicitRequestSchema, async request => {
+      expect(request.params.message).toContain("₹");
+      prompts++;
+      return { action: "accept", content: { approve } };
+    });
+    const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { Authorization: "Bearer " + bearer } } });
+    await c.connect(transport);
+    try {
+      expect(transport.sessionId).toBeTruthy();
+      const other = (await token(profile)).body.token!;
+      const foreign = await app.inject({ method: "POST", url: "/mcp", headers: { authorization: "Bearer " + other, "mcp-session-id": transport.sessionId! }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+      expect(foreign.statusCode).toBe(404);
+      const input = await prepare(c);
+      expect((await call(c, "place_order", input)).isError).toBe(true);
+      expect(prompts).toBe(0);
+      expect((await call(c, "place_order", input)).isError).toBe(true);
+      expect(prompts).toBe(1);
+      expect((await call(c, "list_orders")).structuredContent!.orders).toEqual([]);
+      approve = true;
+      expect((await call(c, "place_order", input)).structuredContent!.error.code).toBe("CONFIRMATION_STALE");
+      const next = { ...input, confirmation_id: (await call(c, "preview_order")).structuredContent!.confirmation_id };
+      const bypass = await app.inject({ method: "POST", url: "/api/tools/place_order", headers: { authorization: "Bearer " + bearer }, payload: next });
+      expect(bypass.json().error.code).toBe("ACKNOWLEDGEMENT_REQUIRED");
+      expect(bypass.json().error.details.approval_code).toBeUndefined();
+      expect((await call(c, "place_order", next)).isError).toBe(true);
+      expect((await call(c, "place_order", next)).structuredContent!.status).toBe("PLACED");
+      expect(prompts).toBe(2);
+    } finally { await transport.terminateSession(); await c.close(); }
   });
 });
 
@@ -186,6 +252,8 @@ describe("MCP argument handling", () => {
 
 describe("a refused call keeps its limits", () => {
   it.each([
+    ["peanut anaphylaxis", ["peanut"]],
+    ["highly allergic to peanuts", ["peanut"]],
     ["I have a serious allergy to peanuts", ["peanut"]],
     ["moongphali aur doodh se allergy", ["peanut", "dairy"]],
   ] as const)("filters and remembers the actual allergens in %s", async (query, expected) => {

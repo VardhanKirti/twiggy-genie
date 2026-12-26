@@ -49,7 +49,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
     await tx.update(confirmations).set({ supersededAt: ctx.now() })
       .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));
 
-    const id = `cnf_${randomToken(24)}`; // 192 bits
+    const id = `cnf_${ctx.mcpApproval === "form" ? "form_" : ""}${randomToken(24)}`; // 192 bits
     const expiresAt = new Date(ctx.now().getTime() + ctx.confirmationTtlSeconds * 1000);
     await tx.insert(confirmations).values({
       idHash: sha256(id), userId, cartId: cart.id, cartVersion: cart.version,
@@ -102,6 +102,7 @@ export interface PlaceInput {
   confirmationId: string;
   acknowledgeHighValue?: boolean | undefined;
   acknowledgeDefaultBudget?: boolean | undefined;
+  approvalCode?: string | undefined;
   idempotencyKey?: string | undefined;
 }
 
@@ -154,12 +155,27 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
         `This order needs the user's own approval (${ev.requiredAcks.join(", ")}). Ask them to open ${ctx.approvalUrl} and tap Approve, then call place_order again with the same confirmation_id.`,
         { required: ev.requiredAcks, total_inr: ev.totalPaise / 100, approval_url: ctx.approvalUrl }) };
     }
-    if (ev.requiredAcks.length && !conf.humanApprovedAt && (missing.length || !conf.ackRefusedAt)) {
-      await tx.update(confirmations).set({ ackRefusedAt: conf.ackRefusedAt ?? ctx.now() }).where(eq(confirmations.idHash, conf.idHash));
+    // A fallback challenge is scoped to the refused preview and consumed with it. It proves a second
+    // exchange, not human identity. A form-capable client must answer the server's own elicitation.
+    const refusedAt = conf.ackRefusedAt ?? ctx.now();
+    const approvalCode = sha256(`approval:${conf.idHash}:${refusedAt.toISOString()}`).slice(0, 24);
+    // A client cannot downgrade a form-bound preview by resending it outside the negotiated session.
+    if (ev.requiredAcks.length && input.confirmationId.startsWith("cnf_form_") && ctx.mcpApproval !== "form" && ctx.mcpApproval !== "accepted")
+      throw new AppError("ACKNOWLEDGEMENT_REQUIRED", "Use the approval form in the original MCP session or request a fresh preview.");
+    const needsChallenge = ctx.mcpApproval === "challenge" && input.approvalCode !== approvalCode;
+    const needsForm = ctx.mcpApproval === "form";
+    if (ev.requiredAcks.length && !conf.humanApprovedAt && (missing.length || !conf.ackRefusedAt || needsChallenge || needsForm)) {
+      await tx.update(confirmations).set({ ackRefusedAt: refusedAt }).where(eq(confirmations.idHash, conf.idHash));
       const required = missing.length ? missing : ev.requiredAcks;
       return { refusal: new AppError("ACKNOWLEDGEMENT_REQUIRED",
-        `Explicit user acknowledgement required: ${required.join(", ")}. Ask the user now, then call place_order again with the same confirmation_id and the matching acknowledge_* flags.`,
-        { required, total_inr: ev.totalPaise / 100 }) };
+        `Explicit user acknowledgement required: ${required.join(", ")}. Ask the user now, then retry with the same confirmation_id and the matching acknowledge_* flags.` +
+          (ctx.mcpApproval === "challenge" ? " Include the approval_code returned here." : ""),
+        { required, total_inr: ev.totalPaise / 100,
+          ...(ctx.mcpApproval === "challenge" ? { approval_code: approvalCode } : {}),
+          ...(needsForm && conf.ackRefusedAt && !missing.length ? {
+            request_form: true, restaurant: lines[0]!.restaurant.name,
+            items: lines.map(l => `${l.quantity} × ${l.dish.name}`),
+          } : {}) }) };
     }
 
     // Atomic single-use consumption (guarded UPDATE) + order creation in the SAME transaction.
@@ -196,3 +212,11 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
   return getOrder(ctx, userId, outcome);
 }
 export type { Tx };
+
+/** A negative form response ends this preview. Never invalidate a newer preview or a different user's order. */
+export async function rejectApproval(ctx: Ctx, userId: string, confirmationId: string) {
+  await ctx.db.update(confirmations).set({ supersededAt: ctx.now() }).where(and(
+    eq(confirmations.userId, userId), eq(confirmations.idHash, sha256(confirmationId)),
+    isNull(confirmations.supersededAt), isNull(confirmations.consumedAt),
+  ));
+}

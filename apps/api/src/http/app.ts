@@ -4,6 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
+import { sha256 } from "../lib/ids.js";
 import { z } from "zod";
 import { sql, eq } from "drizzle-orm";
 import { restaurants, users } from "../db/schema.js";
@@ -62,7 +63,7 @@ export async function buildApp(o: AppOptions) {
   const routeTable: string[] = [];
   app.addHook("onRoute", (r) => { for (const m of ([] as string[]).concat(r.method as string | string[])) if (m !== "HEAD" && m !== "OPTIONS") routeTable.push(`${m} ${toOpenApiPath(r.url)}`); });
   app.decorate("routeTable", routeTable);
-  await app.register(cors, { origin: [o.webOrigin, ...(o.allowedOrigins ?? [])], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id"] });
+  await app.register(cors, { origin: [o.webOrigin, ...(o.allowedOrigins ?? [])], credentials: true, allowedHeaders: ["content-type", "authorization", "x-twiggy-csrf", "x-correlation-id", "last-event-id", "mcp-session-id", "mcp-protocol-version"], exposedHeaders: ["mcp-session-id"] });
   await app.register(cookie);
   await app.register(rateLimit, { global: true, max: o.rateLimitMax ?? 1200, timeWindow: "1 minute" });
 
@@ -133,12 +134,15 @@ export async function buildApp(o: AppOptions) {
   const issuer = o.publicBaseUrl.replace(/\/+$/, "");
   await registerOAuthRoutes(app, { ctx, issuer, webOrigin: o.webOrigin, sessionUser: (req) => authenticate(req, { allowCookie: true, allowBearer: false }) });
 
-  // ---- MCP (Streamable HTTP, stateless, bearer-only) ----
-  app.route({
-    method: ["GET", "DELETE"], url: "/mcp",
-    handler: async (_req, reply) => reply.status(405).header("Allow", "POST").send({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed. Use POST (stateless Streamable HTTP)." }, id: null }),
+  // Only clients that negotiate a form need a session for server-to-client requests.
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; tokenHash: string; timer: NodeJS.Timeout }>();
+  app.addHook("onClose", async () => {
+    for (const session of sessions.values()) await session.transport.close();
   });
-  app.post("/mcp", async (req, reply) => {
+  app.route({ method: ["GET", "DELETE", "POST"], url: "/mcp", handler: async (req, reply) => {
+    const sessionId = req.headers["mcp-session-id"];
+    if (req.method !== "POST" && !sessionId)
+      return reply.status(405).header("Allow", "POST").send({ jsonrpc: "2.0", error: { code: -32001, message: "Use POST to initialize a session." }, id: null });
     const h = req.headers.authorization;
     const uid = h?.startsWith("Bearer ") ? await userFromBearer(ctx, h.slice(7).trim(), { oauth: true }) : null;
     // The challenge tells an OAuth client where to start: its protected-resource metadata.
@@ -150,16 +154,42 @@ export async function buildApp(o: AppOptions) {
       const n = normalizeArgs(op, m.params!.arguments);
       if (!n.error) m.params!.arguments = n.args; // otherwise leave it: execute() reports the same error as a tool result
     }
-    // Someone who signed an assistant in approves over-limit orders themselves, on the website.
+    const tokenHash = sha256(h!.slice(7).trim());
+    if (sessionId) {
+      const session = typeof sessionId === "string" ? sessions.get(sessionId) : undefined;
+      if (!session || session.tokenHash !== tokenHash)
+        return reply.status(404).send({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unknown session." } });
+      session.timer.refresh();
+      reply.hijack();
+      return session.transport.handleRequest(req.raw, reply.raw, req.body);
+    }
     const kind = await bearerKind(ctx, h!.slice(7).trim());
-    const forPerson = kind === "oauth";
-    const server = createMcpServer(forPerson ? { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` } : ctx, { userId: uid, correlationId: req.id, channel: kind === "agent" ? "agent" : "mcp" });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true } as never);
+    const init = req.body as { method?: string; params?: { capabilities?: { elicitation?: { form?: unknown } } } };
+    const form = kind === "eval" && init?.method === "initialize" && !!init.params?.capabilities?.elicitation?.form;
+    if (form && sessions.size >= 256) return reply.status(503).send({ error: { code: "RATE_LIMITED", message: "Too many active sessions." } });
+    const external = kind === "user" || kind === "oauth";
+    const toolCtx: Ctx = external ? { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` }
+      : kind === "eval" ? { ...ctx, mcpApproval: form ? "form" : "challenge" } : ctx;
+    const server = createMcpServer(toolCtx, { userId: uid, correlationId: req.id, channel: kind === "agent" ? "agent" : "mcp" });
+    const transport = new StreamableHTTPServerTransport({
+      ...(form ? { sessionIdGenerator: randomUUID } : {}),
+      enableJsonResponse: !form,
+      onsessioninitialized: id => {
+        const timer = setTimeout(() => { void transport.close(); }, 5 * 60_000).unref();
+        sessions.set(id, { transport, tokenHash, timer });
+      },
+    });
+    server.server.onclose = () => {
+      if (transport.sessionId) {
+        clearTimeout(sessions.get(transport.sessionId)?.timer);
+        sessions.delete(transport.sessionId);
+      }
+    };
     reply.hijack();
-    reply.raw.on("close", () => { void transport.close(); void server.close(); });
+    if (!form) reply.raw.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req.raw, reply.raw, req.body);
-  });
+  } });
 
   // ---- approvals: browser session only, so an assistant's token can never approve its own order ----
   app.get("/api/approvals", async (req) => pendingApprovals(ctx, await authenticate(req, { allowCookie: true, allowBearer: false })));
@@ -308,7 +338,11 @@ export async function buildApp(o: AppOptions) {
     const n = normalizeArgs(op, req.body ?? {});
     if (n.error) throw n.error;
     const args = z.object(op.input).parse(n.args);
-    const r = await execute(ctx, op, { userId: uid, correlationId: req.id, channel: "web" }, args);
+    const bearer = req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : undefined;
+    const toolCtx: Ctx = !bearer ? ctx : await bearerKind(ctx, bearer) === "eval"
+      ? { ...ctx, mcpApproval: "challenge" }
+      : { ...ctx, approvalUrl: `${o.webOrigin.replace(/\/$/, "")}/approve` };
+    const r = await execute(toolCtx, op, { userId: uid, correlationId: req.id, channel: "web" }, args);
     if (r.ok) return r.data;
     return reply.status(r.status).send({ error: { ...r.error, correlation_id: req.id } });
   });

@@ -199,14 +199,14 @@ const defs = [
   },
   {
     name: "place_order", title: "Place the order using a confirmation id", kind: "write", idempotent: false,
-    description: "Places the order. REQUIRES a valid, unexpired, unused `confirmation_id` from preview_order for the CURRENT cart. Must only be called after the human user explicitly approved that exact preview — possession of an id is not consent. If preview listed acknowledgements (high_value for totals above ₹2,000, default_budget), the first call is ALWAYS refused with ACKNOWLEDGEMENT_REQUIRED: ask the user, then call again with the matching acknowledge_* flag only if they explicitly agreed. When the assistant was connected by signing in, the flags are not enough: the refusal gives an `approval_url` where the user approves on the website, after which the same call succeeds. Pass an `idempotency_key` to make retries safe. Payment and delivery are simulated.",
+    description: "Places the order. REQUIRES a valid, unexpired, unused `confirmation_id` from preview_order for the CURRENT cart. Must only be called after the human user explicitly approved that exact preview — possession of an id is not consent. If preview listed acknowledgements (high_value for totals above ₹2,000, default_budget), the first call is ALWAYS refused with ACKNOWLEDGEMENT_REQUIRED: ask the user, then call again with the matching acknowledge_* flag only if they explicitly agreed. For test tokens the server requests a confirmation form when supported, otherwise include the approval_code from the refusal. When the assistant was connected by signing in, the flags are not enough: the refusal gives an `approval_url` where the user approves on the website, after which the same call succeeds. Pass an `idempotency_key` to make retries safe. Payment and delivery are simulated.",
     input: {
       confirmation_id: z.string().min(8).max(200), acknowledge_high_value: z.boolean().optional(),
-      acknowledge_default_budget: z.boolean().optional(), idempotency_key: z.string().min(1).max(100).optional(),
+      acknowledge_default_budget: z.boolean().optional(), approval_code: z.string().length(24).optional(), idempotency_key: z.string().min(1).max(100).optional(),
     },
     output: OrderOut,
-    run: (ctx: Ctx, uid: string, a: { confirmation_id: string; acknowledge_high_value?: boolean; acknowledge_default_budget?: boolean; idempotency_key?: string }) =>
-      placeOrder(ctx, uid, { confirmationId: a.confirmation_id, acknowledgeHighValue: a.acknowledge_high_value, acknowledgeDefaultBudget: a.acknowledge_default_budget, idempotencyKey: a.idempotency_key }),
+    run: (ctx: Ctx, uid: string, a: { confirmation_id: string; acknowledge_high_value?: boolean; acknowledge_default_budget?: boolean; approval_code?: string; idempotency_key?: string }) =>
+      placeOrder(ctx, uid, { confirmationId: a.confirmation_id, acknowledgeHighValue: a.acknowledge_high_value, acknowledgeDefaultBudget: a.acknowledge_default_budget, approvalCode: a.approval_code, idempotencyKey: a.idempotency_key }),
   },
   {
     name: "track_order", title: "Track an order", kind: "read", idempotent: true,

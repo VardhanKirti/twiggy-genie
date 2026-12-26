@@ -227,6 +227,30 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
     refused(await s.call("place_order", { confirmation_id: id, acknowledge_high_value: true, acknowledge_default_budget: true }), "ACKNOWLEDGEMENT_REQUIRED");
     check((await orderCount()) === before, "an order was created");
   }],
+  ["confirmation", "Flags alone cannot approve an over-limit retry", async () => {
+    const s = await session({ diet: "nonveg", city: "Bengaluru", budget: 500 });
+    const id = await bigOrder(s, "Bengaluru");
+    const args = { confirmation_id: id, acknowledge_high_value: true, acknowledge_default_budget: true };
+    const before = await orderCount();
+    const first = await s.call("place_order", args);
+    refused(first, "ACKNOWLEDGEMENT_REQUIRED");
+    refused(await s.call("place_order", args), "ACKNOWLEDGEMENT_REQUIRED");
+    check(await orderCount() === before, "flags alone created an order");
+    const approved = { ...args, approval_code: first.data.error.details.approval_code };
+    check((await s.call("place_order", approved)).ok, "explicit challenge retry failed");
+    refused(await s.call("place_order", approved), "CONFIRMATION_ALREADY_USED");
+    check(await orderCount() === before + 1, "order count mismatch");
+  }],
+  ["allergen", "Severe allergy wording resolves to peanut without blocking the entire menu", async () => {
+    for (const phrase of ["peanut anaphylaxis", "highly allergic to peanuts"]) {
+      const s = await session({ city: "Bengaluru", diet: "veg", allergens: [phrase] });
+      const result = await s.call("search_restaurants");
+      check(result.ok && result.data.eligible_dish_count > 0, "no eligible options");
+      check(result.data.applied_constraints.allergens.includes("peanut"), "peanut omitted");
+      const dish = openDish("Bengaluru", d => d.veg_type === "veg" && d.allergens.includes("peanut"));
+      refused(await s.call("add_to_cart", { dish_id: dish.id }), "ALLERGEN_VIOLATION");
+    }
+  }],
   ["budget", "Going over the profile budget is never silent", async () => {
     const s = await session({ diet: "veg", city: "Pune", budget: 1 });
     const { id } = await smallPreview(s, "Pune"), before = await orderCount();

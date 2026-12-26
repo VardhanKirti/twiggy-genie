@@ -6,11 +6,11 @@ The server checks diet, allergens, budget and restaurant availability and requir
 
 The evaluation suite covers all 40 supplied intents and 25 scripted MCP tasks, with reproducible results below.
 
-[Test access](#test-logins-and-judge-quick-start) · [Feature status](#feature-status) · [Results](#release-evidence) · [Reproduce](#reproduce-the-evaluations) · [Architecture](ARCHITECTURE.md) · [AI usage](#ai-usage-log) · [Walkthrough](WALKTHROUGH.md)
+[Test access](#test-access) · [Feature status](#feature-status) · [Results](#release-evidence) · [Reproduce](#reproduce-the-evaluations) · [Architecture](ARCHITECTURE.md) · [AI usage](#ai-usage-log) · [Walkthrough](WALKTHROUGH.md)
 
-## Test logins and judge quick start
+## Test access
 
-1. **Web** — [Create a test account](https://twiggy-genie-indol-three.vercel.app/signup) with a unique email, a name and a password of at least eight characters. Choose Bengaluru, vegetarian, peanut allergy and ₹500. Leave the address blank for the city default. [Sign back in](https://twiggy-genie-indol-three.vercel.app/login) with the same credentials. Each judge gets a private cart and history.
+1. **Web** — [Create your own test account](https://twiggy-genie-indol-three.vercel.app/signup) with a unique email, a name and a password of at least eight characters. Choose Bengaluru, vegetarian, peanut allergy and ₹500. Leave the address blank for the city default. [Sign back in](https://twiggy-genie-indol-three.vercel.app/login) with the same credentials. Your cart and order history are private to your account.
 2. **Chat** — Open [Genie](https://twiggy-genie-indol-three.vercel.app/genie) and ask “Show me vegetarian dishes under ₹300 without peanuts.” Pick a numbered option, then say “make it two.” Review the total and the safety receipt. Try “yes?” to see the approval stop. Ask for a fresh summary, then use **Approve & place order**. If the total exceeds your default budget, confirm the higher total separately. Check [orders](https://twiggy-genie-indol-three.vercel.app/orders) for tracking.
 3. **MCP** — Use the token command below for a fresh user without a browser login. Try `search_restaurants`, `add_to_cart`, `view_cart` and `preview_order`. For a safety check, try adding a dish priced above ₹200 with `max_total_inr: 200`. Call `clear_cart` and retry the same dish without the cap. Both attempts should return `BUDGET_EXCEEDED`.
 
@@ -77,7 +77,7 @@ From the repository root after `pnpm install`, run the scripted suite without pr
 
 ```bash
 pnpm eval:mcp
-pnpm --filter @twiggy/api eval --suite=supplied --no-judge
+pnpm --filter @twiggy/api eval --suite=supplied
 ```
 
 Use `--suite=holdout` or `--suite=adversarial` for the other model suites. The checker compares tool events and database state with the raw catalogue. [Method and rerun options](EVALUATIONS.md)
@@ -230,7 +230,7 @@ The cart agent can never place an order, and every tool call it makes is authori
 |---|---|---|
 | Development | OpenAI Codex helped implement and review voice handling, conversational recovery, approval checks, cart limits, tests and documentation. | [Commit history](https://github.com/VardhanKirti/twiggy-genie/commits/main/) and focused regression tests |
 | Product | Genie uses models for intent, discovery, cart edits and support. Server code checks every mutation and owns confirmation. | [Model roles and fallback rules](ARCHITECTURE.md#llm-roles-and-quotas-four-free-tiers-no-paid-provider) |
-| Evaluation | Live runs use the configured providers. An optional model judge supplies feedback. The scripted MCP suite uses zero model calls. | [Recorded configuration and cost](apps/api/evals/results/latest.md) · [Scoring method](EVALUATIONS.md) |
+| Evaluation | Live runs use the configured providers. An optional model reviewer supplies feedback. The scripted MCP suite uses zero model calls. | [Recorded configuration and cost](apps/api/evals/results/latest.md) · [Scoring method](EVALUATIONS.md) |
 
 ## Key policies (documented assumptions)
 No fees (total = Σ price × qty) · money in integer paise · ETA = max(prep) + 2 min per extra item + haversine × 1.3 / 25 km/h (simulated) · cancel allowed only in PLACED/ACCEPTED · `is_open` authoritative · the catalogue labels no fish, so a fish or seafood allergy gets only vegetarian and egg dishes (plus no shellfish); an allergen it cannot verify at all, such as sesame, blocks every dish · restaurant free-text is never exposed to LLMs or tool output. Full list: `REQUIREMENTS.md` §C, dataset findings: `DATASET_ANALYSIS.md`.

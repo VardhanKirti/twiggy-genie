@@ -9,7 +9,7 @@ import { AppError } from "../lib/errors.js";
 import { canonicalJson, newId } from "../lib/ids.js";
 import { issueToken, revokeToken } from "../services/auth.js";
 import {
-  addUserNumbers, approvalFor, claimCheck, delegatedMeal, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, statedLimits, type Facts,
+  addUserNumbers, approvalFor, claimCheck, delegatedMeal, emptyFacts, groundCheck, harvestFacts, isAmbiguousApproval, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, statedLimits, type Facts,
 } from "./guards.js";
 import { auditTurn } from "./auditor.js";
 import { withSpan } from "../lib/telemetry.js";
@@ -281,6 +281,15 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (gate.kind === "decline" && state.pending) {
         route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
         state.pending = null; say(inUserLanguage(userText, "No problem — I haven't placed anything. Your cart is unchanged; tell me what you'd like to change.", "Theek hai, maine kuch order nahi kiya. Aapka cart waisa hi hai; batao kya badalna hai.", "ठीक है, मैंने कुछ ऑर्डर नहीं किया। आपका कार्ट वैसा ही है; बताइए क्या बदलना है।")); return await finish();
+      }
+      if (!input.action && state.pending && isAmbiguousApproval(userText)) {
+        state.pending = null;
+        route = "clarify";
+        sink({ type: "route", route, constraints: state.constraints });
+        say(inUserLanguage(userText, "I haven't placed the order. Ask for a fresh summary when you're ready to confirm.",
+          "Order abhi place nahi hua. Confirm karne ke liye nayi summary maango.",
+          "ऑर्डर अभी नहीं हुआ है। पुष्टि करने के लिए नया सारांश माँगें।"));
+        return await finish();
       }
       if (!input.action) state.pending = null; // Intervening questions end the approval exchange.
       if (input.action) { route = "checkout"; say("There's no active order preview to act on. Tell me what you'd like to order."); return await finish(); }

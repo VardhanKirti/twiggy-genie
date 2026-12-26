@@ -16,7 +16,7 @@ export type CartOp =
   | { kind: "set"; dishId: string; qty: number }
   | { kind: "remove"; dishId: string }
   | { kind: "replace"; oldDishId: string; newDishId: string }
-  | { kind: "clear" };
+  | { kind: "clear"; resetLimits?: boolean };
 
 const PRIORITY: ErrorCode[] = [
   "ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "CITY_MISMATCH",
@@ -175,10 +175,11 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Car
       if (current.size) await tx.insert(cartItems).values([...current].map(([dishId, quantity]) => ({ cartId: cart.id, dishId, quantity })));
       const first = [...current.keys()][0];
       const restaurantId = first ? (await tx.select({ r: dishes.restaurantId }).from(dishes).where(eq(dishes.id, first)).limit(1))[0]!.r : null;
+      const resetLimits = op.kind === "clear" && op.resetLimits;
       await tx.update(carts).set({
         restaurantId, version: cart.version + 1, updatedAt: ctx.now(),
-        // Removing the last dish does not withdraw what the user asked for; only emptying the cart on purpose (or ordering) does.
-        groupId: null, requestSafety: op.kind === "clear" ? {} : safety, maxTotalPaise: op.kind === "clear" ? null : (cap ?? null),
+        // Emptying or switching carts keeps order limits. Only an explicit web reset or checkout releases them.
+        groupId: null, requestSafety: resetLimits ? {} : safety, maxTotalPaise: resetLimits ? null : (cap ?? null),
       }).where(eq(carts.id, cart.id));
       // Changing the cart after "Checkout for everyone" backs out of it. If friends have dishes in it, the shared cart opens again
       // instead of vanishing and leaving them stuck.

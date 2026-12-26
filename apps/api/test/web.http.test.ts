@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/http/app.js";
-import { harness } from "./helpers.js";
+import { findDish, harness } from "./helpers.js";
 
 const ORIGIN = "http://localhost:3000";
 let app: FastifyInstance;
+let dbContext: Awaited<ReturnType<typeof harness>>["ctx"];
 beforeAll(async () => {
   const { ctx } = await harness();
+  dbContext = ctx;
   app = await buildApp({ ctx, webOrigin: ORIGIN, publicBaseUrl: "http://localhost:3001", production: false, logger: false, weather: { current: async () => null } }); // tests never hit the network
 });
 afterAll(async () => { await app.close(); });
@@ -44,6 +46,25 @@ describe("web session auth (M1)", () => {
     expect((await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody("a3@example.com") })).statusCode).toBeGreaterThanOrEqual(400);
     expect((await app.inject({ method: "POST", url: "/api/auth/signup", payload: { ...signupBody("a4@example.com"), password: "short" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: "/api/auth/signup", payload: { ...signupBody("a5@example.com"), is_eval: true } })).statusCode).toBe(400);
+  });
+
+  it("only a protected web session can explicitly reset temporary limits", async () => {
+    const cookie = cookieOf(await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody("reset@example.com") }));
+    const tool = (name: string, payload: object = {}) => app.inject({
+      method: "POST", url: "/api/tools/" + name, headers: { cookie, ...write }, payload,
+    });
+    const dish = await findDish(dbContext, (d, r) => r.isOpen && d.vegType === "veg" && d.pricePaise <= 20000 && !d.allergens.includes("peanut") && !d.allergens.includes("dairy"), "Pune");
+    const added = await tool("add_to_cart", { dish_id: dish.id, exclude_allergens: ["dairy"], max_price_inr: 200 });
+    expect(added.statusCode).toBe(200);
+    const cleared = await tool("clear_cart");
+    expect(cleared.json().request_limits).toMatchObject({ max_price_inr: 200, exclude_allergens: ["dairy"] });
+    expect((await app.inject({ method: "POST", url: "/api/tools/reset_cart_limits", headers: { cookie }, payload: {} })).statusCode).toBe(403);
+    const token = (await app.inject({ method: "POST", url: "/api/eval/token", payload: { city: "Pune", diet: "veg", budget: 500, allergens: [] } })).json().token;
+    expect((await app.inject({ method: "POST", url: "/api/tools/reset_cart_limits", headers: { authorization: "Bearer " + token }, payload: {} })).statusCode).toBe(401);
+    const reset = await tool("reset_cart_limits");
+    expect(reset.json().request_limits).toMatchObject({ max_price_inr: null, exclude_allergens: [] });
+    const profile = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+    expect(profile.json().profile).toMatchObject({ allergens: ["peanut"], default_budget_inr: 500 });
   });
 
   it("cookie writes need the CSRF header and a matching origin", async () => {

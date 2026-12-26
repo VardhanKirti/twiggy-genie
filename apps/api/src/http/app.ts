@@ -11,7 +11,7 @@ import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { scanForInjection } from "../lib/injection.js";
 import { isTerminal } from "../lib/lifecycle.js";
-import { OPS, opByName } from "../ops.js";
+import { OPS, opByName, resetCartLimits } from "../ops.js";
 import { createMcpServer, execute, normalizeArgs } from "../mcp/server.js";
 import { runRedTeam } from "../redteam.js";
 import {
@@ -295,8 +295,10 @@ export async function buildApp(o: AppOptions) {
   // ---- tool bridge for the web UI: same operations, same policy, same audit as MCP ----
   app.get("/api/tools", async () => ({ tools: OPS.map((t) => ({ name: t.name, title: t.title, kind: t.kind })) }));
   app.post("/api/tools/:name", async (req, reply) => {
-    const uid = await authenticate(req, { allowCookie: true });
-    const op = opByName((req.params as { name: string }).name);
+    const name = (req.params as { name: string }).name;
+    const reset = name === resetCartLimits.name;
+    const uid = await authenticate(req, { allowCookie: true, allowBearer: !reset });
+    const op = reset ? resetCartLimits : opByName(name);
     if (!op) throw new AppError("NOT_FOUND", "Unknown tool.", {}, 404);
     const n = normalizeArgs(op, req.body ?? {});
     if (n.error) throw n.error;

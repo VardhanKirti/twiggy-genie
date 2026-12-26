@@ -158,7 +158,7 @@ const defs = [
   },
   {
     name: "clear_cart", title: "Empty the cart", kind: "destructive", idempotent: true,
-    description: "Remove every item from the cart. Ask the user first.", input: {}, output: CartOut,
+    description: "Remove every item from the cart while keeping all order limits. Ask the user first.", input: {}, output: CartOut,
     run: (ctx: Ctx, uid: string) => mutateCart(ctx, uid, { kind: "clear" }),
   },
   {
@@ -245,6 +245,13 @@ const defs = [
     },
   },
 ] as const;
+
+// Only the signed-in web UI can explicitly discard temporary limits. Never advertise this to an assistant.
+export const resetCartLimits: Op = {
+  name: "reset_cart_limits", title: "Remove limits and empty the cart", kind: "destructive", idempotent: true,
+  description: "Empty the cart and remove temporary order limits. Profile rules still apply.", input: {}, output: CartOut,
+  run: (ctx, uid) => mutateCart(ctx, uid, { kind: "clear", resetLimits: true }),
+};
 
 export const OPS = defs as unknown as readonly Op[];
 export const MANDATORY_TOOLS = ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"] as const;

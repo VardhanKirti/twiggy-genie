@@ -42,7 +42,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
   const limitsNote = limits && (
     <Notice tone="warn" title="Extra limits for this order">
       <span>{limits}</span>
-      <button type="button" className="ml-2 min-h-11 font-semibold underline underline-offset-2" onClick={() => mut.mutate({ tool: "clear_cart", args: {} })}>Remove limits and empty the cart</button>
+      <button type="button" className="ml-2 min-h-11 font-semibold underline underline-offset-2" onClick={() => mut.mutate({ tool: "reset_cart_limits", args: {} })}>Remove limits and empty the cart</button>
     </Notice>
   );
   if (!c || c.items.length === 0)

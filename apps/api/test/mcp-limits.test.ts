@@ -26,7 +26,17 @@ describe("limits an outside assistant states", () => {
     await run(u, "remove_from_cart", { dish_id: cheap.dish_id });
     expect((await run(u, "add_to_cart", { dish_id: dear.id })).ok).toBe(false);
     await run(u, "clear_cart", {});
-    expect((await run(u, "add_to_cart", { dish_id: dear.id })).ok).toBe(true);
+    expect((await run(u, "add_to_cart", { dish_id: dear.id })).ok).toBe(false);
+    expect(opByName("reset_cart_limits")).toBeUndefined();
+  });
+
+  it("keeps order exclusions across clear and enforces them on the next add", async () => {
+    const u = (await evalUser(t.ctx, { diet: "veg", city: "Bengaluru" })).userId;
+    const dish = await findDish(t.ctx, (d, r) => d.vegType === "veg" && d.allergens.includes("peanut") && r.isOpen, "Bengaluru");
+    await rememberRequest(t.ctx, u, { extraAllergens: ["peanut"], maxPricePaise: 50000, maxEtaMinutes: 60 });
+    const cleared = await run(u, "clear_cart", {});
+    expect(cleared).toMatchObject({ ok: true, data: { items: [], request_limits: { exclude_allergens: ["peanut"], max_price_inr: 500, max_eta_minutes: 60 } } });
+    expect((await run(u, "add_to_cart", { dish_id: dish.id })).ok).toBe(false);
   });
 
   it("reads exclusions however they are spelt, and tidies loose types without touching consent", () => {

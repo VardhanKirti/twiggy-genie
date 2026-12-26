@@ -81,7 +81,11 @@ const DECLINE = new Set([
  * Approval is ONLY ever a whole-message affirmative. "yes but make it two" is NOT approval.
  * Callers must additionally require a live pending preview — see {@link approvalFor}.
  */
-export const isPureApproval = (text: string): boolean => APPROVE.has(norm(text));
+// Check the original message before norm can discard questions, hesitation or emoji.
+export const isPureApproval = (text: string): boolean =>
+  /^[a-z\p{Script=Devanagari}\s]+(?:[!।॥]|👍[🏻-🏿]?|✅|\s)*\.?\s*$/iu.test(text) && APPROVE.has(norm(text));
+
+export const isAmbiguousApproval = (text: string): boolean => !isPureApproval(text) && APPROVE.has(norm(text));
 export const isPureDecline = (text: string): boolean => DECLINE.has(norm(text));
 
 export type Gate = { kind: "approve" } | { kind: "decline" } | { kind: "none" };

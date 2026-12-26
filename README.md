@@ -77,7 +77,7 @@ Pages: `/` discovery · `/r/<id>` menu · `/checkout` · `/orders` · `/orders/<
 ### Bonus features
 * **Time and weather:** the home screen greets you by name and time of day (India time) and offers that meal across restaurants. Live Open-Meteo weather re-ranks warm or cooling dishes; it never admits a dish your rules block.
 * **Group cart:** in the cart, *Generate invite link* (valid 15 minutes). Friends sign in, add dishes, and they appear in the host's cart live. Every dish must be safe for every member; only the host checks out.
-* **Voice and Hinglish:** on `/genie`, tap the mic (English/Hinglish or Hindi). Genie reads back the order. Tap the mic again and say “haan” or “yes” to approve that summary. The browser sends the displayed review turn with the reply. An over-limit order needs a second, separate approval. Voice input requires browser speech recognition.
+* **Voice and Hinglish:** on `/genie`, choose Hinglish, English or Hindi. Hinglish uses Hindi (India) recognition and keeps listening through short pauses. Tap the mic again to finish. Genie reads back the order and uses a Hindi voice when available, with Roman Hindi as a fallback. Tap the mic again and say “haan” or “yes” to approve that summary. The browser sends the displayed review turn with the reply. An over-limit order needs a second, separate approval. Recognition quality depends on the browser's speech service.
 
 ## Get a test token (required contract; local server shown, use the live URL above for the deployed one)
 ```bash

@@ -161,21 +161,61 @@ test.describe("Genie chat UI (scripted stream)", () => {
 });
 
 /** Stand-in for the browser's speech engines, so the test controls what is "heard" and records what is spoken. */
-async function fakeSpeech(page: Page, heard: string[]) {
-  await page.addInitScript((lines) => {
+async function fakeSpeech(page: Page, heard: (string | string[])[], voices: string[] = []) {
+  await page.addInitScript(({ lines, voices }) => {
     const w = window as unknown as Record<string, unknown>;
-    let n = 0; w.__spoken = []; w.__langs = [];
+    let n = 0; w.__spoken = []; w.__langs = []; w.__readLangs = [];
     w.SpeechRecognition = w.webkitSpeechRecognition = class {
       lang = ""; onresult: ((e: unknown) => void) | null = null; onend: (() => void) | null = null;
-      start() { (w.__langs as string[]).push(this.lang); const t = lines[n++] ?? ""; setTimeout(() => { this.onresult?.({ results: [Object.assign([{ transcript: t }], { isFinal: true })] }); this.onend?.(); }, 100); }
+      continuous = false;
+      start() {
+        (w.__langs as string[]).push(this.lang);
+        const line = lines[n++] ?? "";
+        const parts = Array.isArray(line) ? line : [line];
+        const results: unknown[] = [];
+        parts.forEach((transcript, index) => setTimeout(() => {
+          results.push(Object.assign([{ transcript }], { isFinal: true }));
+          this.onresult?.({ results });
+          if (index === parts.length - 1 || !this.continuous) this.onend?.();
+        }, 100 + index * 350));
+      }
       stop() {} abort() {}
     };
-    Object.defineProperty(window, "speechSynthesis", { value: { cancel() {}, getVoices: () => [], speak: (u: { text: string }) => (w.__spoken as string[]).push(u.text) } });
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      cancel() {}, getVoices: () => voices.map(lang => ({ lang })),
+      speak: (u: { text: string; lang: string; onend?: () => void }) => {
+        (w.__spoken as string[]).push(u.text);
+        (w.__readLangs as string[]).push(u.lang);
+        queueMicrotask(() => u.onend?.());
+      },
+    } });
     w.SpeechSynthesisUtterance = class { lang = ""; voice = null; constructor(public text: string) {} };
-  }, heard);
+  }, { lines: heard, voices });
 }
 
 test.describe("Genie voice ordering", () => {
+  for (const voices of [["en-US", "hi_IN"], ["en-US"]]) {
+    test(`keeps both phrases and reads mixed script with ${voices.join(", ")}`, async ({ page, context }) => {
+      await signUp(context);
+      const phrases = ["It's a lovely day and", "mera kuch chatpata khane ka mnn ho rha h"];
+      await fakeSpeech(page, [phrases], voices);
+      const seen = await mockGenie(page, [sse([
+        { type: "start", conversation_id: "conv_voice", turn_id: "t1" },
+        { type: "text", delta: "Try this. आपको क्या पसंद है?" },
+        { type: "done", turn_id: "t1", route: "clarify", latency_ms: 10, tools: [], text: "x" },
+      ])]);
+      await page.goto("/genie");
+      await page.getByRole("button", { name: "Speak your order" }).click();
+      await expect.poll(() => seen.length).toBe(1);
+      expect(seen[0]!.body.message).toBe(phrases.join(" "));
+      const spoken = () => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken);
+      await expect.poll(spoken).toHaveLength(2);
+      const parts = await spoken();
+      expect(parts[0]).toContain("Try this");
+      expect(parts[1]).toMatch(voices.length === 2 ? /आपको/ : /aapko/i);
+      expect(await page.evaluate(() => (window as unknown as { __readLangs: string[] }).__readLangs)).toEqual(["en-US", voices.at(-1)]);
+    });
+  }
   test("real Genie and MCP: speak, adjust, approve twice and track the order in chat", async ({ page, context }) => {
     await signUp(context, { diet: "veg", allergens: ["peanut"], budget: 1 });
     await fakeSpeech(page, ["kuch teekha mangao 1500 ke andar bina moongphali"]);
@@ -217,6 +257,6 @@ test.describe("Genie voice ordering", () => {
     await page.getByRole("button", { name: "Speak your order" }).click();
     await expect(page.getByRole("region", { name: "Order placed" })).toBeVisible();
     expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", message: "haan", review_turn_id: "t1" });
-    expect(await page.evaluate(() => (window as unknown as { __langs: string[] }).__langs)).toEqual(["en-IN", "hi-IN"]);
+    expect(await page.evaluate(() => (window as unknown as { __langs: string[] }).__langs)).toEqual(["hi-IN", "hi-IN"]);
   });
 });

@@ -17,19 +17,19 @@ export default function Orders() {
       {groups.data && groups.data.length > 0 && (
         <section aria-labelledby="grp-h" className="mb-8">
           <h2 id="grp-h" className="flex items-center gap-2 text-xl font-bold"><Users className="size-5 text-leaf" aria-hidden />Group orders</h2>
-          <ul className="mt-3 space-y-2">{groups.data.map((g) => (
+          <ul className="stagger mt-3 space-y-2">{groups.data.map((g) => (
             <li key={g.group_id}><Link href={`/groups/${g.group_id}`} className="flex items-center justify-between gap-3 rounded-card border border-line bg-paper p-4 hover:border-leaf/40">
               <span><span className="block font-bold">{g.restaurant}</span><span className="text-sm text-muted">{g.is_host ? "You host" : "You joined"} · {g.member_count} {g.member_count === 1 ? "person" : "people"}</span></span>
               <span className="rounded-full bg-saffron-soft px-3 py-1 text-xs font-bold capitalize">{g.status}</span></Link></li>))}</ul>
         </section>
       )}
       <h1 className="text-3xl font-extrabold">Your orders</h1>
-      <div className="mt-5 space-y-3">
+      <div className="stagger mt-5 space-y-3">
         {orders.isLoading && <><Skeleton className="h-24" /><Skeleton className="h-24" /></>}
         {orders.isError && <Notice tone="error" title="Couldn't load your orders">{(orders.error as Error).message}</Notice>}
         {orders.data?.length === 0 && <Empty icon={<History />} title="No orders yet" action={<Link href="/"><Button>Find something to eat</Button></Link>}>Orders you place will appear here with live tracking.</Empty>}
         {orders.data?.map((o) => (
-          <Link key={o.order_id} href={`/orders/${o.order_id}`} className="flex items-center gap-4 rounded-card border border-line bg-paper p-4 shadow-card transition hover:border-leaf/40">
+          <Link key={o.order_id} href={`/orders/${o.order_id}`} className="flex items-center gap-4 rounded-card border border-line bg-paper p-4 shadow-card transition hover:-translate-y-0.5 hover:border-leaf/40 hover:shadow-lg">
             <div className="min-w-0 flex-1">
               <p className="truncate font-bold">{o.restaurant.name}</p>
               <p className="truncate text-sm text-muted">{o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}</p>

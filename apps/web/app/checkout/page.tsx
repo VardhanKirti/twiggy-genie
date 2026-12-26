@@ -4,6 +4,7 @@ import { Bike, Info, MapPin, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import BackLink from "@/components/BackLink";
 import SafetyReceipt from "@/components/SafetyReceipt";
 import { Button, Empty, Notice, Skeleton, DietMark } from "@/components/ui";
 import { ApiError, api, type Order, type Preview } from "@/lib/api";
@@ -63,6 +64,7 @@ export default function Checkout() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
+      {pv && <div className="-mb-4"><BackLink href={`/r/${pv.restaurant.restaurant_id}`}>Back to the menu</BackLink></div>}
       <h1 className="text-3xl font-extrabold">Review your order</h1>
       <Notice tone="info" title="Demo order"><p>{pv?.simulated.note ?? "No real food is ordered and no money is charged."}</p></Notice>
 
@@ -108,7 +110,7 @@ export default function Checkout() {
             </fieldset>
           )}
 
-          <div className="sticky bottom-3 z-10 rounded-card border border-line bg-paper/95 p-4 shadow-card backdrop-blur">
+          <div className="sticky bottom-[calc(var(--tabbar)+0.75rem)] z-10 rounded-card border border-line bg-paper/95 p-4 shadow-card backdrop-blur">
             <p className="mb-3 text-sm text-muted" aria-live="polite">{expired ? "This review expired for your safety." : `This review is valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}. Placing the order uses it once.`}</p>
             {expired
               ? <Button className="w-full" onClick={preview} loading={busy}><RefreshCw className="size-4" aria-hidden />Refresh review</Button>

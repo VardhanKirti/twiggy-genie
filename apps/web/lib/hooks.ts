@@ -57,7 +57,8 @@ export function useCartMutation() {
       }
     },
     onSuccess: (cart) => qc.setQueryData(qk.cart, cart),
-    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); },
+    // A successful change already returned the new cart; only a failure needs it read again.
+    onSettled: (_cart, error) => { if (error) void qc.invalidateQueries({ queryKey: qk.cart }); void qc.invalidateQueries({ queryKey: qk.activeGroup }); },
   });
 }
 /** How many of a dish the visible cart holds, and how to take one off it. A shared cart's line wins: it is what the panel shows. */
@@ -68,10 +69,10 @@ export function useDishQuantity(dishId: string, restaurantId: string, cart: Cart
   const mine = group?.members.find((m) => m.is_you)?.items.find((i) => i.dish_id === dishId)?.quantity ?? 0;
   const m = useMutation({
     mutationFn: async () => {
-      if (own > 0) await api.tool(own === 1 ? "remove_from_cart" : "update_cart_item", own === 1 ? { dish_id: dishId } : { dish_id: dishId, quantity: own - 1 });
+      if (own > 0) qc.setQueryData(qk.cart, await api.tool<Cart>(own === 1 ? "remove_from_cart" : "update_cart_item", own === 1 ? { dish_id: dishId } : { dish_id: dishId, quantity: own - 1 }));
       else if (group) await api.put(`/api/groups/${group.group_id}/items`, { dish_id: dishId, quantity: mine - 1 });
     },
-    onSettled: async () => { await Promise.all([qc.invalidateQueries({ queryKey: qk.cart }), qc.invalidateQueries({ queryKey: qk.activeGroup })]); },
+    onSettled: async (_data, error) => { if (error || group) await Promise.all([qc.invalidateQueries({ queryKey: qk.cart }), qc.invalidateQueries({ queryKey: qk.activeGroup })]); },
   });
   return { quantity: mine || own, decrease: () => m.mutate(), decreasing: m.isPending, error: m.error?.message ?? null };
 }

@@ -4,6 +4,7 @@ import { Ban, Lock, LogOut, Trash2, Unlock, UserMinus, Users } from "lucide-reac
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import BackLink from "@/components/BackLink";
 import InviteLink from "@/components/InviteLink";
 import { Button, DietMark, Empty, Modal, Notice, Skeleton } from "@/components/ui";
 import { api, type GroupMenu, type GroupView } from "@/lib/api";
@@ -38,6 +39,7 @@ export default function GroupPage() {
     <div className="grid gap-8 lg:grid-cols-[1fr_22rem]">
       <div className="min-w-0 space-y-5">
         <header>
+          <BackLink href="/orders">All orders</BackLink>
           <p className="text-sm font-semibold text-leaf">Group order · {d.city}</p>
           <h1 className="text-3xl font-extrabold">{d.restaurant.name}</h1>
           <p className="mt-1 text-sm text-muted">Status: <b className={cn(d.status === "open" ? "text-leaf" : "text-ink")}>{d.status}</b> · expires {new Date(d.expires_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</p>

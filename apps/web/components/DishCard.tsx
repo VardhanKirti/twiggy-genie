@@ -15,6 +15,8 @@ export default function DishCard({ dish, restaurantName, restaurantId, loggedIn,
   const blocked = "orderable" in dish && !dish.orderable ? dish.blocked_by : [];
 
   const args = { ...limits, dish_id: dish.dish_id, quantity: 1, restaurant_id: restaurantId };
+  // The stepper appears the moment the button is pressed. It says "Adding…" until the server agrees, and goes away if it refuses.
+  const adding = mut.isPending && !swap;
   const add = () => {
     if (!loggedIn) return onNeedLogin();
     setMsg(null);
@@ -32,7 +34,7 @@ export default function DishCard({ dish, restaurantName, restaurantId, loggedIn,
   };
 
   return (
-    <article className={cn("flex flex-col rounded-card border bg-paper p-4 shadow-card", blocked.length ? "border-line opacity-90" : "border-line")} aria-labelledby={`d-${dish.dish_id}`}>
+    <article className={cn("flex flex-col rounded-card border border-line bg-paper p-4 shadow-card transition", blocked.length ? "opacity-90" : "hover:border-leaf/40 hover:shadow-lg")} aria-labelledby={`d-${dish.dish_id}`}>
       <div className="flex items-start gap-2">
         <DietMark type={dish.veg_type} jain={dish.jain_friendly} />
         <h3 id={`d-${dish.dish_id}`} className="min-w-0 flex-1 text-base font-bold leading-snug">{dish.name}</h3>
@@ -48,12 +50,12 @@ export default function DishCard({ dish, restaurantName, restaurantId, loggedIn,
       <div className="mt-auto pt-4">
         {blocked.length > 0 ? (
           <p className="flex items-center gap-1.5 rounded-xl bg-chili-soft px-3 py-2 text-sm font-semibold text-ink"><Ban className="size-4 text-chili" aria-hidden />{blocked.map((b) => BLOCK_LABEL[b] ?? b).join(" · ")}</p>
-        ) : quantity > 0 ? (
+        ) : quantity > 0 || adding ? (
           <div className="flex items-center justify-between rounded-xl border-2 border-leaf bg-sage/40">
             <button type="button" aria-label={`Remove one ${dish.name}`} className="grid h-11 w-14 place-items-center rounded-l-lg hover:bg-sage disabled:opacity-40" disabled={mut.isPending || decreasing} onClick={decrease}>
               {quantity === 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}
             </button>
-            <span className="text-sm font-bold text-leaf-dark" aria-live="polite">{quantity} in cart</span>
+            <span className="text-sm font-bold text-leaf-dark" aria-live="polite"><span key={quantity} className="pop inline-block">{adding && quantity === 0 ? "Adding…" : `${quantity} in cart`}</span></span>
             <button type="button" aria-label={`Add ${dish.name} to cart`} className="grid h-11 w-14 place-items-center rounded-r-lg hover:bg-sage disabled:opacity-40" disabled={mut.isPending || decreasing || quantity >= 25} onClick={add}>
               <Plus className="size-4" aria-hidden />
             </button>

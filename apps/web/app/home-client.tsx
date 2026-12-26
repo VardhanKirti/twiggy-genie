@@ -9,7 +9,7 @@ import DishCard from "@/components/DishCard";
 import MealGreeting from "@/components/MealGreeting";
 import RestaurantCard from "@/components/RestaurantCard";
 import UsualPrompt from "@/components/UsualPrompt";
-import { Button, Chip, Empty, Notice, Skeleton } from "@/components/ui";
+import { Button, CardSkeletons, Chip, DishSkeletons, Empty, Notice, Skeleton } from "@/components/ui";
 import { CITIES, CUISINES, api, type CatalogRestaurant, type SearchResult } from "@/lib/api";
 import { prefsActive, useMe, useOrderingPrefs } from "@/lib/hooks";
 import { inr } from "@/lib/format";
@@ -19,12 +19,17 @@ function useDebounced<T>(v: T, ms = 350) { const [d, setD] = useState(v); useEff
 export default function Home({ hasSession }: { hasSession: boolean }) {
   const me = useMe(); const user = me.data; const router = useRouter();
   const [guestCity, setGuestCity] = useState<string>("Bengaluru");
-  const city = user?.profile.city ?? guestCity;
+  // A returning visitor's city is remembered, so restaurants load alongside the session check instead of after it.
+  const [lastCity, setLastCity] = useState<string | null>(null);
+  useEffect(() => { try { setLastCity(localStorage.getItem("tg.city")); } catch { /* storage blocked */ } }, []);
+  useEffect(() => { if (user) try { localStorage.setItem("tg.city", user.profile.city); } catch { /* ignore */ } }, [user]);
+  const waiting = hasSession && me.isLoading;
+  const city = user?.profile.city ?? (waiting ? lastCity ?? guestCity : guestCity);
   const [cuisine, setCuisine] = useState<string | null>(null); const [openOnly, setOpenOnly] = useState(false);
   const [q, setQ] = useState(""); const dq = useDebounced(q.trim());
   const [prefs, setPrefs, resetPrefs] = useOrderingPrefs();
 
-  const restaurants = useQuery({ queryKey: ["catalog", city], queryFn: () => api.get<{ restaurants: CatalogRestaurant[] }>(`/api/catalog/restaurants?city=${encodeURIComponent(city)}`).then((r) => r.restaurants), enabled: !me.isLoading });
+  const restaurants = useQuery({ queryKey: ["catalog", city], queryFn: () => api.get<{ restaurants: CatalogRestaurant[] }>(`/api/catalog/restaurants?city=${encodeURIComponent(city)}`).then((r) => r.restaurants), enabled: !waiting || !!lastCity, staleTime: 300_000, gcTime: 1_800_000, placeholderData: (previous) => previous });
   const dishMode = !!user && (dq.length >= 2 || prefsActive(prefs));
   const dish = useQuery({
     queryKey: ["dish-search", dq, prefs, cuisine], enabled: dishMode,
@@ -45,7 +50,7 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
   return (
     <div className="space-y-8">
       {!user && (!hasSession || !me.isLoading) && (
-        <section className="overflow-hidden rounded-[2rem] bg-leaf-dark px-6 py-10 text-cream shadow-card sm:px-12 sm:py-14">
+        <section className="on-brand hero relative overflow-hidden stagger rounded-[2rem] bg-leaf-dark px-6 py-10 text-cream shadow-card sm:px-12 sm:py-14">
           <p className="inline-flex items-center gap-1.5 rounded-full bg-cream/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest"><Sparkles className="size-3.5 text-saffron" aria-hidden />Verified food ordering</p>
           <h1 className="mt-4 max-w-2xl text-4xl font-extrabold leading-[1.05] sm:text-6xl">Dinner that follows <span className="text-saffron">your rules.</span></h1>
           <p className="mt-4 max-w-xl text-lg text-cream/85">Tell us your diet, allergies and budget once. Every dish, price and order is checked by the server before you can place it. Nothing is ever added "just in case".</p>
@@ -83,7 +88,7 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
             )}
           </div>
 
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter by cuisine">
+          <div className="scroll-fade -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter by cuisine">
             <Chip active={cuisine === null} onClick={() => setCuisine(null)}>All</Chip>
             {CUISINES.map((c) => <Chip key={c} active={cuisine === c} onClick={() => setCuisine(cuisine === c ? null : c)}>{c}</Chip>)}
             <Chip active={openOnly} onClick={() => setOpenOnly(!openOnly)}>Open now</Chip>
@@ -96,7 +101,7 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
           {dishMode ? (
             <section aria-live="polite" aria-busy={dish.isFetching}>
               <h2 className="text-xl font-bold">Dishes that fit you</h2>
-              {dish.isLoading ? <div className="mt-3 grid gap-3 sm:grid-cols-2"><Skeleton className="h-36" /><Skeleton className="h-36" /></div>
+              {dish.isLoading ? <DishSkeletons count={4} className="mt-3" />
                 : dish.isError ? <Notice tone="error" className="mt-3" title="Search failed">{(dish.error as Error).message}</Notice>
                 : dish.data && dish.data.results.length === 0 ? <Empty icon={<Search />} title="Nothing matches all of that" action={<Button variant="secondary" onClick={() => { setQ(""); resetPrefs(); setCuisine(null); }}>Clear filters</Button>}>We never relax your diet or allergen rules to find a match. Try loosening the price, time or spice preferences.</Empty>
                 : <div className="mt-3 space-y-6">
@@ -106,7 +111,7 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
                           <Link href={`/r/${r.restaurant_id}`} className="text-lg font-bold hover:underline">{r.name}</Link>
                           <span className="text-sm text-muted">{r.cuisine} · {r.rating.toFixed(1)}★ · {r.distance_km.toFixed(1)} km{!r.is_open && " · closed"}</span>
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={dish.data?.order_limits} loggedIn onNeedLogin={goLogin} />)}</div>
+                        <div className="stagger grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={dish.data?.order_limits} loggedIn onNeedLogin={goLogin} />)}</div>
                       </div>
                     ))}
                   </div>}
@@ -114,10 +119,10 @@ export default function Home({ hasSession }: { hasSession: boolean }) {
           ) : (
             <section aria-busy={restaurants.isLoading}>
               <h2 className="text-xl font-bold">{cuisine ?? "All"} restaurants in {city} <span className="text-base font-medium text-muted">({list.length})</span></h2>
-              {restaurants.isLoading ? <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-[15.5rem]" />)}</div>
+              {restaurants.isLoading ? <CardSkeletons count={6} className="mt-3" />
                 : restaurants.isError ? <Notice tone="error" className="mt-3" title="Couldn't load restaurants">{(restaurants.error as Error).message}</Notice>
                 : list.length === 0 ? <Empty icon={<Store />} title="No restaurants match" action={<Button variant="secondary" onClick={() => { setCuisine(null); setOpenOnly(false); }}>Reset filters</Button>}>Try another cuisine or show closed restaurants too.</Empty>
-                : <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{list.map((r) => <RestaurantCard key={r.restaurant_id} r={r} />)}</div>}
+                : <div className="stagger mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{list.map((r) => <RestaurantCard key={r.restaurant_id} r={r} />)}</div>}
             </section>
           )}
         </div>

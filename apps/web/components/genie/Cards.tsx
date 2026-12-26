@@ -105,7 +105,7 @@ export function CandidatesCard({ results }: { results: NonNullable<AssistantMsg[
       {results.results.map((r) => (
         <div key={r.restaurant_id}>
           <p className="mb-1.5 text-sm font-bold"><Link href={`/r/${r.restaurant_id}`} className="hover:underline">{r.name}</Link> <span className="font-normal text-muted">· {r.cuisine} · {r.rating.toFixed(1)}★ · {r.distance_km} km</span></p>
-          <div className="grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={results.order_limits} loggedIn onNeedLogin={() => router.push("/login")} />)}</div>
+          <div className="stagger grid gap-3 sm:grid-cols-2">{r.dishes.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={r.restaurant_id} restaurantName={r.name} limits={results.order_limits} loggedIn onNeedLogin={() => router.push("/login")} />)}</div>
         </div>))}
       <p className="text-xs text-muted">Every dish above passed your diet, allergen and availability checks. Prices and times come from the system, not from the chat text.</p>
     </section>
@@ -153,5 +153,5 @@ export function OrderCard({ order }: { order: NonNullable<AssistantMsg["order"]>
 
 export function Suggestions({ onPick, disabled }: { onPick: (t: string) => void; disabled: boolean }) {
   const ex = ["Something spicy under ₹300 that arrives in 30 minutes, no peanuts", "Best-rated biryani I can order right now", "Kuch teekha mangao, 300 ke andar, bina moongphali", "What's good for dinner tonight under ₹500?", "Where is my order?"];
-  return <div className="flex flex-wrap gap-2" role="group" aria-label="Example requests">{ex.map((t) => <button key={t} type="button" disabled={disabled} onClick={() => onPick(t)} className={cn("min-h-11 rounded-full border border-line bg-paper px-3.5 py-1.5 text-left text-sm font-medium hover:border-leaf/50 disabled:opacity-60")}>{t}</button>)}</div>;
+  return <div className="stagger flex flex-wrap gap-2" role="group" aria-label="Example requests">{ex.map((t) => <button key={t} type="button" disabled={disabled} onClick={() => onPick(t)} className={cn("min-h-11 rounded-full border border-line bg-paper px-3.5 py-1.5 text-left text-sm font-medium hover:border-leaf/50 disabled:opacity-60")}>{t}</button>)}</div>;
 }

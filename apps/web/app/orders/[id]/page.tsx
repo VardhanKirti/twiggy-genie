@@ -1,9 +1,10 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bike, MapPin, PartyPopper, Wifi, WifiOff } from "lucide-react";
+import { Bike, MapPin, PartyPopper, Wifi, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
+import BackLink from "@/components/BackLink";
 import OrderTimeline from "@/components/OrderTimeline";
 import { Button, Empty, Modal, Notice, Skeleton } from "@/components/ui";
 import { ApiError, api, type Order } from "@/lib/api";
@@ -44,7 +45,7 @@ function Tracking() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <Link href="/orders" className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-leaf hover:underline"><ArrowLeft className="size-4" aria-hidden />All orders</Link>
+      <BackLink href="/orders">All orders</BackLink>
       {placed && o.status === "PLACED" && <Notice tone="ok" title="Order placed"><span className="inline-flex items-center gap-1"><PartyPopper className="size-4" aria-hidden />The restaurant will accept it shortly. This is a simulated order.</span></Notice>}
 
       <section className="rounded-card border border-line bg-paper p-5 shadow-card">

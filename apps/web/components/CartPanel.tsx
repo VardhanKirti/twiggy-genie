@@ -58,7 +58,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
         </div>
         {err && <Notice tone="error" title="That change was blocked">{err.message}</Notice>}
         {limitsNote}
-        <ul className="divide-y divide-line">
+        <ul className="stagger divide-y divide-line">
           {c.items.map((i) => (
             <li key={i.dish_id} className="flex items-center gap-2 py-2">
               <div className="self-start pt-1"><DietMark type={i.veg_type as "veg" | "egg" | "nonveg"} /></div>
@@ -75,7 +75,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
                   <button type="button" aria-label={`Decrease ${i.name}`} className="grid size-11 place-items-center rounded-l-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending}
                     onClick={() => act(i.quantity <= 1 ? "remove_from_cart" : "update_cart_item", i.quantity <= 1 ? { dish_id: i.dish_id } : { dish_id: i.dish_id, quantity: i.quantity - 1 })}>
                     {i.quantity <= 1 ? <Trash2 className="size-4" aria-hidden /> : <Minus className="size-4" aria-hidden />}</button>
-                  <span className="min-w-5 text-center text-sm font-bold" aria-live="polite">{i.quantity}</span>
+                  <span className="min-w-5 text-center text-sm font-bold" aria-live="polite"><span key={i.quantity} className="pop inline-block">{i.quantity}</span></span>
                   <button type="button" aria-label={`Increase ${i.name}`} className="grid size-11 place-items-center rounded-r-lg hover:bg-sage/70 disabled:opacity-40" disabled={mut.isPending || i.quantity >= 25}
                     onClick={() => act("update_cart_item", { dish_id: i.dish_id, quantity: i.quantity + 1 })}><Plus className="size-4" aria-hidden /></button>
                 </div>
@@ -113,7 +113,7 @@ export function CartDrawer() {
   const { open, setOpen } = useCartUi();
   return (
     <Modal open={open} onClose={() => setOpen(false)} title="Your cart" side>
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full flex-col">
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 className="text-xl font-bold">Your cart</h2>
           <button type="button" aria-label="Close cart" className="grid size-11 place-items-center rounded-xl hover:bg-sage/70" onClick={() => setOpen(false)}><X className="size-5" aria-hidden /></button>
@@ -132,7 +132,7 @@ export function MobileCartBar() {
   const { separate, count: n, total } = cartSummary(c, shared);
   if (!c || n === 0 || path.startsWith("/checkout") || path.startsWith("/login") || path.startsWith("/signup")) return null;
   return (
-    <div className="fixed inset-x-3 bottom-3 z-30 lg:hidden">
+    <div className="rise fixed inset-x-3 bottom-[calc(var(--tabbar)+0.75rem)] z-30 lg:hidden">
       <button type="button" onClick={() => setOpen(true)} className="flex min-h-14 w-full items-center justify-between rounded-2xl bg-leaf px-5 text-white shadow-2xl">
         <span className="font-bold">{n} item{n === 1 ? "" : "s"} · {separate ? "2 carts" : shared ? `${shared.restaurant.name} (shared)` : c.restaurant?.name}</span><span className="font-extrabold tabular-nums">{inr(total)} ›</span>
       </button>

@@ -4,10 +4,11 @@ import { Clock, MapPin, ShieldAlert, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import BackLink from "@/components/BackLink";
 import { CartPanel } from "@/components/CartPanel";
 import { DishArt } from "@/components/DishArt";
 import DishCard from "@/components/DishCard";
-import { Button, Chip, Empty, Notice, Skeleton } from "@/components/ui";
+import { Button, Chip, DishSkeletons, Empty, Notice, Skeleton } from "@/components/ui";
 import { ApiError, api, type Menu } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 
@@ -42,6 +43,7 @@ export default function RestaurantPage() {
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_22rem]">
       <div className="min-w-0 space-y-6">
+        <div className="-mb-4"><BackLink href="/">All restaurants</BackLink></div>
         {!r ? <Skeleton className="h-72" /> : (
           <header className="overflow-hidden rounded-card border border-line bg-paper shadow-card">
             <DishArt cuisine={r.cuisine} className="h-28 w-full" size={44} />
@@ -61,14 +63,14 @@ export default function RestaurantPage() {
           </header>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="sticky top-16 z-20 -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-b-xl bg-cream px-2 py-2">
           <h2 className="text-xl font-bold">Menu{menu.data && <span className="ml-2 text-base font-medium text-muted">{items.length - blockedCount} of {items.length} fit your rules</span>}</h2>
           {blockedCount > 0 && <div className="flex gap-2"><Chip active={show === "eligible"} onClick={() => setShow("eligible")}>Fits me</Chip><Chip active={show === "all"} onClick={() => setShow("all")}>Show all ({items.length})</Chip></div>}
         </div>
 
-        {menu.isLoading ? <div className="grid gap-3 sm:grid-cols-2">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-44" />)}</div>
+        {menu.isLoading ? <DishSkeletons count={6} />
           : grouped.length === 0 ? <Empty icon={<ShieldAlert />} title="Nothing here fits your rules" action={blockedCount ? <Button variant="secondary" onClick={() => setShow("all")}>See why dishes are blocked</Button> : undefined}>We won't show you dishes that conflict with your diet or allergens as orderable.</Empty>
-          : <div className="grid gap-3 sm:grid-cols-2">{grouped.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={id} restaurantName={r?.name ?? ""} loggedIn onNeedLogin={() => router.push(`/login?next=/r/${id}`)} />)}</div>}
+          : <div className="stagger grid gap-3 sm:grid-cols-2">{grouped.map((d) => <DishCard key={d.dish_id} dish={d} restaurantId={id} restaurantName={r?.name ?? ""} loggedIn onNeedLogin={() => router.push(`/login?next=/r/${id}`)} />)}</div>}
       </div>
 
       <aside className="hidden lg:block" aria-label="Your cart">

@@ -313,7 +313,9 @@ export async function buildApp(o: AppOptions) {
   });
 
   // ---- public catalogue for browsing (descriptions are untrusted: escaped by the UI, flagged here) ----
-  app.get("/api/catalog/restaurants", async (req) => {
+  app.get("/api/catalog/restaurants", async (req, reply) => {
+    // Public data that is seeded once and identical for everyone, so the CDN may answer it without waking this server.
+    reply.header("Vercel-CDN-Cache-Control", "public, s-maxage=300, stale-while-revalidate=3600");
     const q = z.object({ city: z.string().optional() }).parse(req.query);
     const rows = await ctx.db.select().from(restaurants).where(q.city ? eq(restaurants.city, q.city) : undefined);
     return { restaurants: rows.map((r) => ({

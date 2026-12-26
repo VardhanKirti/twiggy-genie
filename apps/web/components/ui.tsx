@@ -31,10 +31,36 @@ export function Chip({ active, onClick, children, className }: { active?: boolea
 
 export function Skeleton({ className }: { className?: string }) { return <div aria-hidden className={cn("skeleton", className)} />; }
 
+export function CardSkeletons({ count, className = "" }: { count: number; className?: string }) {
+  return (
+    <div aria-hidden className={cn("grid gap-4 sm:grid-cols-2 xl:grid-cols-3", className)}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="overflow-hidden rounded-card border border-line bg-paper">
+          <div className="skeleton h-32 !rounded-none" />
+          <div className="space-y-2.5 p-4"><div className="skeleton h-5 w-2/3" /><div className="skeleton h-4 w-1/3" /><div className="skeleton h-6 w-1/2" /></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DishSkeletons({ count, className = "" }: { count: number; className?: string }) {
+  return (
+    <div aria-hidden className={cn("grid gap-3 sm:grid-cols-2", className)}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="space-y-3 rounded-card border border-line bg-paper p-4">
+          <div className="flex justify-between gap-3"><div className="skeleton h-5 w-3/5" /><div className="skeleton h-5 w-12" /></div>
+          <div className="skeleton h-4 w-2/3" /><div className="skeleton mt-4 h-11" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Notice({ tone = "info", title, children, className }: { tone?: "info" | "warn" | "error" | "ok"; title?: string; children?: ReactNode; className?: string }) {
   const T = { info: "bg-sky-soft border-sky/25 text-ink", warn: "bg-saffron-soft border-saffron/50 text-ink", error: "bg-chili-soft border-chili/30 text-ink", ok: "bg-sage border-leaf/25 text-ink" }[tone];
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={cn("rounded-xl border p-3.5 text-sm", T, className)}>
+    <div role={tone === "error" ? "alert" : "status"} className={cn("rise rounded-xl border p-3.5 text-sm", T, className)}>
       {title && <p className="font-semibold">{title}</p>}{children && <div className={title ? "mt-0.5" : ""}>{children}</div>}
     </div>
   );
@@ -42,7 +68,7 @@ export function Notice({ tone = "info", title, children, className }: { tone?: "
 
 export function Empty({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center rounded-card border border-dashed border-line bg-paper/70 px-6 py-12 text-center">
+    <div className="rise mx-auto flex max-w-md flex-col items-center rounded-card border border-dashed border-line bg-paper/70 px-6 py-12 text-center">
       <div className="mb-3 grid size-14 place-items-center rounded-2xl bg-sage text-leaf" aria-hidden>{icon}</div>
       <h2 className="text-xl font-bold">{title}</h2>
       {children && <p className="mt-1 text-sm text-muted">{children}</p>}
@@ -84,10 +110,10 @@ export function Modal({ open, onClose, title, children, side = false, labelledBy
     if (!open && d.open) d.close();
   }, [open]);
   const pos = side
-    ? "m-0 ml-auto h-dvh max-h-none w-full max-w-md rounded-none sm:rounded-l-card"
-    : "m-auto w-[min(32rem,calc(100vw-2rem))] rounded-card";
+    ? "m-0 ml-auto h-dvh max-h-none w-full max-w-md rounded-none max-sm:mt-auto max-sm:h-[90dvh] max-sm:max-w-none max-sm:rounded-t-card sm:rounded-l-card"
+    : "m-auto w-[min(32rem,calc(100vw-2rem))] rounded-card max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none";
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }} aria-label={labelledBy ? undefined : title} aria-labelledby={labelledBy}
+    <dialog ref={ref} data-side={side || undefined} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }} aria-label={labelledBy ? undefined : title} aria-labelledby={labelledBy}
       className={cn("bg-paper p-0 text-ink shadow-2xl backdrop:bg-ink/45 backdrop:backdrop-blur-[2px]", pos)}>
       {open && children}
     </dialog>

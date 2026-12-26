@@ -41,6 +41,112 @@ h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0
 .skeleton { position: relative; overflow: hidden; background: #eadfc6; border-radius: .75rem; }
 .skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent); animation: shimmer 1.4s infinite; }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+/* ---------- Polish: navigation, motion and touch feel. Presentation only. ---------- */
+/* Entrances move but never fade, so text is at full contrast from the first frame. Fill is "backwards" only:
+   a transform must not linger, or it would trap fixed and sticky children. */
+@keyframes rise { from { transform: translateY(10px); } }
+@keyframes pop { 50% { scale: 1.18; } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+/* A wipe, not a slide: the drawer never sits outside the viewport, even mid-animation. */
+@keyframes drawer-in { from { clip-path: inset(0 0 0 100%); } }
+@keyframes fade-in { from { opacity: 0; } }
+.page-enter { animation: rise .26s cubic-bezier(.2,.7,.3,1) backwards; }
+.rise, .stagger > * { animation: rise .32s cubic-bezier(.2,.7,.3,1) backwards; }
+.stagger > :nth-child(2) { animation-delay: 45ms; }
+.stagger > :nth-child(3) { animation-delay: 90ms; }
+.stagger > :nth-child(4) { animation-delay: 135ms; }
+.stagger > :nth-child(5) { animation-delay: 180ms; }
+.stagger > :nth-child(n+6) { animation-delay: 225ms; }
+.pop { animation: pop .3s ease-out; }
+
+dialog[open] { animation: rise .22s cubic-bezier(.2,.7,.3,1) backwards; }
+dialog[open][data-side] { animation: drawer-in .28s cubic-bezier(.2,.7,.3,1) backwards; }
+dialog[open]::backdrop { animation: fade-in .22s ease-out; }
+@media (max-width: 639px) { dialog[open], dialog[open][data-side] { animation: sheet-up .3s cubic-bezier(.2,.7,.3,1) backwards; } }
+html:has(dialog[open]) { overflow: hidden; }
+
+button:not(:disabled):active { scale: .97; }
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+::selection { background: var(--color-saffron-soft); color: var(--color-ink); }
+body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+
+/* Height taken by the phone tab bar, so sticky controls can sit above it. It steps aside on very short screens
+   (an open keyboard shrinks the viewport). Never tie this to :focus: the reflow moves buttons away mid-tap. */
+:root { --tabbar: 0px; }
+@media (max-width: 767px) { body:has(.tabbar) { --tabbar: calc(3.75rem + env(safe-area-inset-bottom)); } }
+@media (max-width: 767px) and (max-height: 500px) { body:has(.tabbar) { --tabbar: 0px; } .tabbar { display: none; } }
+
+/* One-line chip rows: swipeable, with a soft edge showing there is more. */
+@media (max-width: 639px) {
+  .scroll-fade { scrollbar-width: none; scroll-snap-type: x proximity; mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent); }
+  .scroll-fade > * { flex-shrink: 0; scroll-snap-align: start; scroll-margin-inline: 1rem; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}
+
+/* ---------- Themes. Light palettes keep `leaf` dark enough for white text. ---------- */
+:root[data-palette="mango"] { --color-leaf: #a4470c; --color-leaf-dark: #6f2f08; --color-sage: #ffe8cc; --color-saffron: #ffc23d; --color-cream: #fff6ea; --color-line: #f0dcc0; --glow-a: #ffb347; --glow-b: #ff7a59; }
+:root[data-palette="berry"] { --color-leaf: #8b2a6c; --color-leaf-dark: #5d1a49; --color-sage: #f7e1ef; --color-saffron: #ffab5e; --color-cream: #fdf4f9; --color-line: #eed9e6; --glow-a: #ff9ec4; --glow-b: #9b7bff; }
+:root[data-palette="ocean"] { --color-leaf: #0f6074; --color-leaf-dark: #093f4d; --color-sage: #d8eef0; --color-saffron: #ffb454; --color-cream: #f1f8f8; --color-line: #cfe2e3; --glow-a: #5fd6c4; --glow-b: #5aa9ff; }
+:root { --glow-a: #9fd8a4; --glow-b: #ffcc66; --skeleton: #eadfc6; --skeleton-shine: rgb(255 255 255 / .55); }
+
+/* Dark: text colours turn light; solid fills that carry white text get their own darker value. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-cream: #0e1412; --color-paper: #161f1b; --color-ink: #eef5f0; --color-muted: #a7b8ae; --color-line: #2b3a33;
+  --color-leaf: #6fdca6; --color-leaf-dark: #b4f0d1; --color-sage: #1f3529; --color-saffron-soft: #3b2f14; --color-chili: #ff9a85; --color-chili-soft: #43221b; --color-sky: #8ccbf5; --color-sky-soft: #172f41;
+  --solid: #1d744b; --solid-hover: #186340; --hero: #10392a;
+  --skeleton: #223029; --skeleton-shine: rgb(255 255 255 / .07);
+  --shadow-card: 0 1px 0 rgb(255 255 255 / .03), 0 10px 28px -14px rgb(0 0 0 / .7);
+}
+:root[data-theme="dark"][data-palette="mango"] { --color-leaf: #ffb570; --color-leaf-dark: #ffd8b0; --color-sage: #3a2a1a; --color-cream: #15100c; --color-paper: #201913; --color-line: #3d3025; --solid: #a4470c; --solid-hover: #8c3b08; --hero: #46220b; }
+:root[data-theme="dark"][data-palette="berry"] { --color-leaf: #ff9fd6; --color-leaf-dark: #ffd0ea; --color-sage: #3a1f31; --color-cream: #150e13; --color-paper: #20161d; --color-line: #3d2a37; --solid: #9a2f77; --solid-hover: #832664; --hero: #401333; }
+:root[data-theme="dark"][data-palette="ocean"] { --color-leaf: #6fd8ee; --color-leaf-dark: #bdeefa; --color-sage: #173540; --color-cream: #0b1417; --color-paper: #132025; --color-line: #263b42; --solid: #0f6c82; --solid-hover: #0c5a6d; --hero: #08323d; }
+[data-theme="dark"] .bg-leaf { background-color: var(--solid); }
+[data-theme="dark"] .bg-leaf.disabled\:bg-leaf\/50:disabled { opacity: .5; }
+[data-theme="dark"] .hover\:bg-leaf-dark:hover { background-color: var(--solid-hover); }
+[data-theme="dark"] .border-leaf { border-color: var(--color-leaf); }
+[data-theme="dark"] .bg-ink { background-color: #2f453a; }
+[data-theme="dark"] .bg-ink\/60, [data-theme="dark"] .bg-ink\/45, [data-theme="dark"] dialog::backdrop { background-color: rgb(0 0 0 / .66); }
+[data-theme="dark"] .bg-chili { background-color: #b83a22; }
+[data-theme="dark"] .bg-saffron, [data-theme="dark"] .bg-saffron .text-ink { color: #17241d; }
+[data-theme="dark"] .skip-link { color: #0e1412; }
+.on-brand { --color-cream: #fdf8ee; }
+[data-theme="dark"] .on-brand.bg-leaf-dark { background-color: var(--hero); }
+.skeleton { background: var(--skeleton); }
+.skeleton::after { background: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent); }
+
+/* ---------- Colour and motion ---------- */
+body { background-image: radial-gradient(42rem 26rem at 100% 0, color-mix(in srgb, var(--glow-b) 20%, transparent), transparent 70%), radial-gradient(38rem 24rem at 0 12rem, color-mix(in srgb, var(--glow-a) 22%, transparent), transparent 70%); background-repeat: no-repeat; }
+.hero { isolation: isolate; }
+.hero::before, .hero::after { content: ""; position: absolute; z-index: -1; width: 24rem; height: 24rem; border-radius: 50%; filter: blur(8px); background: radial-gradient(circle, color-mix(in srgb, var(--glow-b) 55%, transparent), transparent 68%); }
+.hero::before { top: -9rem; right: -5rem; animation: drift 14s ease-in-out infinite alternate; }
+.hero::after { bottom: -12rem; left: -6rem; background: radial-gradient(circle, color-mix(in srgb, var(--glow-a) 40%, transparent), transparent 68%); animation: drift 18s ease-in-out infinite alternate-reverse; }
+@keyframes drift { to { transform: translate3d(-3rem, 2rem, 0) scale(1.12); } }
+@keyframes spin-in { from { rotate: -90deg; scale: .4; } }
+.spin-in { display: grid; animation: spin-in .35s cubic-bezier(.3,1.4,.5,1) backwards; }
+
+.tile { --tone: var(--color-leaf); }
+.tile[data-cuisine="South Indian"], .tile[data-cuisine="Biryani"] { --tone: #e09a1f; }
+.tile[data-cuisine="North Indian"] { --tone: #d2553a; }
+.tile[data-cuisine="Street Food"] { --tone: #e0782b; }
+.tile[data-cuisine="Seafood"] { --tone: #2b8fc0; }
+.tile[data-cuisine="Desserts"] { --tone: #d9709a; }
+.tile:hover { border-color: var(--tone); box-shadow: 0 18px 36px -18px var(--tone); }
+.tile::after { content: ""; display: block; height: 3px; background: var(--tone); transform: scaleX(.18); transform-origin: left; transition: transform .25s ease; }
+.tile:hover::after, .tile:focus-visible::after { transform: scaleX(1); }
+
+h2.text-xl::after { content: ""; display: block; width: 2.25rem; height: 3px; margin-top: .25rem; border-radius: 3px; background: linear-gradient(90deg, var(--color-leaf), var(--color-saffron)); }
+dialog h2.text-xl::after, header h2.text-xl::after { content: none; }
+
+/* ---------- Speed: skip layout and paint for cards that are off screen, and keep entrances short. ---------- */
+.stagger > article, .stagger > a.tile { content-visibility: auto; contain-intrinsic-size: auto 13rem; }
+.page-enter { animation-duration: .18s; }
+.stagger > :nth-child(n) { animation-duration: .24s; }
+button, a, summary { touch-action: manipulation; }
+
+/* Narrow phones: the logo mark alone leaves room for the theme switch and the account buttons. */
+@media (max-width: 374px) { .brand .font-display { display: none; } }

@@ -1,6 +1,6 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
-import { Mic, MicOff, Send, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { ArrowDown, Mic, MicOff, Send, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CandidatesCard, CartCard, ConstraintChips, OfferCard, OrderCard, PreviewCard, Suggestions, ToolTimeline } from "@/components/genie/Cards";
@@ -60,14 +60,30 @@ export default function GeniePage() {
       .catch(() => forgetChat()).finally(() => setLoading(false));
   }, [me.data]);
   useEffect(() => { if (conv && msgs.length && !busy) saveChat(conv, msgs); }, [conv, msgs, busy]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [msgs]);
+  // Follow the newest message, but stop as soon as the reader scrolls up to look at something earlier.
+  const following = useRef(true); const [away, setAway] = useState(false);
+  const toLatest = useCallback(() => {
+    following.current = true; setAway(false);
+    endRef.current?.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, []);
+  useEffect(() => {
+    let y = window.scrollY;
+    const onScroll = () => {
+      const end = endRef.current?.getBoundingClientRect().bottom; const near = end === undefined || end <= window.innerHeight + 80;
+      if (near) following.current = true; else if (window.scrollY < y - 4) following.current = false;
+      y = window.scrollY; setAway(!near && !following.current);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  useEffect(() => { if (following.current) toLatest(); }, [msgs, toLatest]);
   useEffect(() => () => abort.current?.abort(), []);
 
   const send = useCallback(async (input: { message?: string; action?: "approve" | "decline"; review_turn_id?: string }) => {
     if (busy) return;
     const userText = input.message ?? (input.action === "approve" ? "Approve this order" : "Not yet");
     const aid = uid(); setBusy(true);
-    stopSpeaking();
+    stopSpeaking(); following.current = true;
     toSpeak.current = aloud || voiceTurn.current ? aid : null; voiceTurn.current = false; // spoken question ⇒ spoken answer
     setMsgs((m) => [...m, { id: uid(), role: "user", text: userText }, newAssistant(aid)]);
     const ctl = new AbortController(); abort.current = ctl;
@@ -118,9 +134,9 @@ export default function GeniePage() {
             <Suggestions onPick={(t) => void send({ message: t })} disabled={busy} />
           </div>
         ) : msgs.map((m) => m.role === "user" ? (
-          <div key={m.id} className="flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-leaf px-4 py-2.5 text-white">{m.text}</p></div>
+          <div key={m.id} className="rise flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-leaf px-4 py-2.5 text-white">{m.text}</p></div>
         ) : (
-          <article key={m.id} className="max-w-full space-y-3" aria-label="Genie's reply">
+          <article key={m.id} className="rise max-w-full space-y-3" aria-label="Genie's reply">
             <ConstraintChips c={m.constraints} />
             {m.degraded && <p className="text-xs text-muted">The request classifier was unavailable, so Genie used a simpler reading of your message.</p>}
             {m.text ? <p className="whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-line bg-paper px-4 py-2.5">{m.text}</p>
@@ -156,9 +172,10 @@ export default function GeniePage() {
           {aloud ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}Read replies aloud</button>
       </div>
 
-      <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="sticky bottom-20 z-10 flex items-end gap-2 rounded-2xl border border-line bg-paper p-2 shadow-card lg:bottom-4">
+      <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="sticky bottom-[calc(var(--tabbar)+5rem)] z-10 flex items-end gap-2 rounded-2xl border border-line bg-paper p-2 shadow-card lg:bottom-4">
+        {away && msgs.length > 0 && <button type="button" onClick={toLatest} className="pop absolute -top-14 left-1/2 inline-flex min-h-11 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-paper px-4 text-sm font-semibold shadow-card"><ArrowDown className="size-4" aria-hidden />Jump to latest</button>}
         <label htmlFor="genie-input" className="sr-only">Message Genie</label>
-        <textarea id="genie-input" rows={1} value={text} maxLength={1500} onChange={(e) => setText(e.target.value)} placeholder="e.g. veg lunch under ₹250, not too spicy"
+        <textarea id="genie-input" rows={1} value={text} maxLength={1500} onChange={(e) => setText(e.target.value)} placeholder="e.g. veg under ₹250"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
           className="max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none" />
         {voice.supported && <Button type="button" variant="secondary" onClick={talk} disabled={busy} aria-pressed={voice.listening} aria-label={voice.listening ? "Stop listening" : "Speak your order"}>{voice.listening ? <MicOff className="size-5" aria-hidden /> : <Mic className="size-5" aria-hidden />}</Button>}

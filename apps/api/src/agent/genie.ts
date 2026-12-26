@@ -587,7 +587,12 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         const active = listed?.dishIds.includes(meant);
         const restaurant = item && state.seenRestaurants[item.restaurantId];
         const namedRestaurant = restaurant && userText.toLowerCase().includes(restaurant.toLowerCase());
-        if (!item || (mentioned.length && !mentioned.every(w => item.name.toLowerCase().includes(w))) ||
+        // A category shared by several cards cannot identify one restaurant or variant.
+        const generic = mentioned.length > 0 && toMenuWords(userText).replace(/[.!।]/gu, "").split(/\s+/).every(w =>
+          mentioned.includes(w) || /^(?:i|want|the|a|an|add|order|please|get|me|mujhe|chahiye|karo|kar|do|मुझे|चाहिए|कर|दो)$/u.test(w));
+        const ambiguous = generic && state.shown.filter(id =>
+          mentioned.every(w => state.seenDishes[id]?.name.toLowerCase().includes(w))).length > 1;
+        if (ambiguous || !item || (mentioned.length && !mentioned.every(w => item.name.toLowerCase().includes(w))) ||
             (!active && !mentioned.length && !namedRestaurant)) {
           route = "clarify";
           sink({ type: "route", route, constraints: state.constraints });

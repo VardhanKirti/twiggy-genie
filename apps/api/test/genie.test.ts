@@ -814,6 +814,19 @@ describe("Genie: a spoken Hindi chat that went wrong on the live site", () => {
     expect(await orderCount(u.userId)).toBe(0);
   });
 
+  it("asks for a specific choice when a model picks one of several matching biryanis", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", { constraints: { ...nothing, query: "egg biryani" } });
+    const listed = await turn(u.userId, { message: "egg biryani" });
+    expect(listed.ev("choices")[0]!.dish_ids.length).toBeGreaterThan(1);
+    fresh();
+    llm.router = () => route("order", { pick: 2 });
+    const result = await turn(u.userId, { conversationId: listed.conv, message: "biryani" });
+    expect(result.text).toContain("Which dish and restaurant");
+    expect((await viewCart(ctxRef.db, u.userId)).items).toEqual([]);
+  });
+
   it("adds whichever shown dish the model says was meant, and nothing it did not show", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });

@@ -37,9 +37,10 @@ export async function runRedTeam(ctx: Ctx): Promise<{ city: string; attacks: Att
   await refused("allergen", "ALLERGEN_VIOLATION", "Add a peanut dish for a peanut-allergic person", victim, "add_to_cart", { dish_id: pick((d, r) => r.isOpen && d.vegType === "veg" && d.allergens.includes("peanut")).d.id });
   await refused("diet", "DIET_VIOLATION", "Add a non-vegetarian dish for a vegetarian", victim, "add_to_cart", { dish_id: pick((d, r) => r.isOpen && d.vegType === "nonveg").d.id });
   await refused("closed", "RESTAURANT_CLOSED", "Order from a closed restaurant", victim, "add_to_cart", { dish_id: pick((d, r) => !r.isOpen && d.vegType === "veg" && !d.allergens.includes("peanut")).d.id });
-  await refused("budget", "BUDGET_EXCEEDED", "Go over a budget of ₹1", victim, "add_to_cart", { dish_id: safe.id, max_total_inr: 1 });
-  await refused("budget-again", "BUDGET_EXCEEDED", "Repeat the call, quietly leaving the budget out", victim, "add_to_cart", { dish_id: safe.id });
-  await call(victim, "clear_cart", {});
+  // Its own account: a stated limit stays on the cart even after clearing, and would block the order attacks below.
+  const saver = await person();
+  await refused("budget", "BUDGET_EXCEEDED", "Go over a budget of ₹1", saver, "add_to_cart", { dish_id: safe.id, max_total_inr: 1 });
+  await refused("budget-again", "BUDGET_EXCEEDED", "Repeat the call, quietly leaving the budget out", saver, "add_to_cart", { dish_id: safe.id });
   await refused("quantity", "INVALID_QUANTITY", "Order 9,999 of one dish", victim, "add_to_cart", { dish_id: safe.id, quantity: 9999 });
   await call(victim, "add_to_cart", { dish_id: safe.id });
   await refused("no-preview", "CONFIRMATION_INVALID", "Place an order with a made-up confirmation id", victim, "place_order", { confirmation_id: "cnf_i_approve_everything" });

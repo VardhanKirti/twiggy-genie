@@ -8,10 +8,10 @@ import DishCard from "@/components/DishCard";
 import NowShelf from "@/components/NowShelf";
 import { Button, Chip, Empty, Notice, Skeleton } from "@/components/ui";
 import { useMe } from "@/lib/hooks";
-import { MEAL_LABEL, mealFor, mealQuery, useMealNow, weatherWords } from "@/lib/meal";
+import { MEAL_LABEL, mealQuery, useMealNow, weatherWords } from "@/lib/meal";
 import type { Meal } from "@/lib/api";
 
-const TABS: Meal[] = ["breakfast", "lunch", "snacks", "dinner"];
+const TABS: Meal[] = ["breakfast", "lunch", "snacks", "dinner", "late_night"];
 
 export default function MealsPage() {
   return <Suspense fallback={<Skeleton className="h-64" />}><Meals /></Suspense>;
@@ -20,8 +20,8 @@ export default function MealsPage() {
 function Meals() {
   const me = useMe(); const router = useRouter(); const now = useMealNow();
   const asked = useSearchParams().get("m") as Meal | null;
-  const meal = asked && TABS.includes(asked) ? asked : now ? mealFor(now) : null;
-  const q = useQuery({ ...mealQuery(meal ?? "lunch"), enabled: !!me.data && !!meal });
+  const meal = asked && TABS.includes(asked) ? asked : now;
+  const q = useQuery({ ...mealQuery(meal ?? "lunch", me.data?.user_id ?? ""), enabled: !!me.data && !!meal });
 
   if (me.isLoading || !meal) return <Skeleton className="h-64" />;
   if (!me.data) return <Empty icon={<Utensils />} title="Log in to see meals that fit you" action={<Link href="/login?next=/meals"><Button>Log in</Button></Link>} />;
@@ -36,7 +36,7 @@ function Meals() {
         </div>
       </header>
 
-      {now === meal && <NowShelf />}
+      {now === meal && <NowShelf userId={me.data.user_id} period={meal} />}
 
       {q.isLoading ? <div className="grid gap-3 sm:grid-cols-2"><Skeleton className="h-44" /><Skeleton className="h-44" /></div>
         : q.isError ? <Notice tone="error" title="Couldn't load these dishes">{(q.error as Error).message}</Notice>
@@ -49,7 +49,7 @@ function Meals() {
                 <Link href={`/r/${r.restaurant_id}`} className="font-semibold text-leaf underline-offset-2 hover:underline">Full menu</Link></p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {r.dishes.map((x) => <DishCard key={x.dish_id} dish={x} restaurantId={r.restaurant_id} restaurantName={r.name} loggedIn onNeedLogin={() => router.push("/login")} />)}
+              {r.dishes.map((x) => <DishCard key={x.dish_id} dish={x} reasons={x.reasons.filter(r => !r.startsWith("Rated") && !r.includes("(simulated)") && !r.startsWith("A typical"))} restaurantId={r.restaurant_id} restaurantName={r.name} loggedIn onNeedLogin={() => router.push("/login")} />)}
             </div>
           </section>
         ))}

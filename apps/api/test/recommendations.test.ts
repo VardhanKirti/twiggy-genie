@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mealMenu, openMeteo, periodAt, recommendNow, type Weather, type WeatherProvider } from "../src/services/recommendations.js";
+import { updateProfile } from "../src/services/profile.js";
+import { rememberRequest } from "../src/services/cart.js";
 import { updatePreferences } from "../src/services/preferences.js";
 import { evalUser, harness } from "./helpers.js";
 
@@ -22,6 +24,21 @@ describe("time of day (IST)", () => {
 });
 
 describe("recommendNow", () => {
+  it("uses the coarse delivery area for weather and respects active order limits", async () => {
+    const { ctx } = await harness();
+    const u = await evalUser(ctx, { city: "Pune", diet: "veg" });
+    await updateProfile(ctx, u.userId, { lat: 18.632, lng: 73.923 });
+    const weather: WeatherProvider = { current: async (city, lat, lng) => {
+      expect([city, lat, lng]).toEqual(["Pune", 18.6, 73.9]);
+      return null;
+    } };
+    const before = await recommendNow(ctx, u.userId, { weather }, { at: LUNCH });
+    expect(before.picks.length).toBeGreaterThan(0);
+    await rememberRequest(ctx, u.userId, { maxPricePaise: 1 });
+    const after = await recommendNow(ctx, u.userId, { weather }, { at: LUNCH });
+    expect(after.picks).toEqual([]);
+  });
+
   it("never recommends anything the policy engine would reject (diet, allergens, closed), at any hour", async () => {
     const { ctx } = await harness();
     const u = await evalUser(ctx, { diet: "jain", allergens: ["peanut", "dairy"], city: "Mumbai" });
@@ -73,13 +90,24 @@ describe("recommendNow", () => {
 describe("Open-Meteo provider", () => {
   const body = (o: object) => ({ ok: true, json: async () => ({ current: { time: "2026-01-01T12:00", temperature_2m: 24.5, precipitation: 0.4, weather_code: 61, ...o } }) }) as Response;
   it("parses, caches for 15 minutes, and sends only a rounded city-centre coordinate", async () => {
-    let calls = 0; let url = ""; let t = 0;
+    let calls = 0; let url = ""; let t = Date.parse("2026-01-01T12:00Z");
     const p = openMeteo((async (u: string) => { calls++; url = u; return body({}); }) as unknown as typeof fetch, () => t);
     const a = await p.current("Pune", 18.5204, 73.8567);
     expect(a).toMatchObject({ source: "Open-Meteo", temperature_c: 24.5, raining: true });
     expect(url).toContain("latitude=18.52") ; expect(url).not.toMatch(/user|email|address/i);
     await p.current("Pune", 18.5204, 73.8567); expect(calls).toBe(1);
     t += 16 * 60_000; await p.current("Pune", 18.5204, 73.8567); expect(calls).toBe(2);
+  });
+  it("keeps areas separate, shares concurrent lookups and rejects stale observations", async () => {
+    let calls = 0;
+    const now = Date.parse("2026-01-01T12:00Z");
+    const provider = openMeteo((async () => { calls++; return body({}); }) as unknown as typeof fetch, () => now);
+    await Promise.all([provider.current("Pune", 18.5, 73.9), provider.current("Pune", 18.5, 73.9)]);
+    expect(calls).toBe(1);
+    await provider.current("Pune", 18.6, 73.9);
+    expect(calls).toBe(2);
+    const stale = openMeteo((async () => body({ time: "2025-12-31T12:00" })) as unknown as typeof fetch, () => now);
+    expect(await stale.current("Pune", 18.5, 73.9)).toBeNull();
   });
   it("uses a labelled near-term forecast after an outage and retries failures quickly", async () => {
     let now = Date.parse("2026-01-01T12:00:00Z");

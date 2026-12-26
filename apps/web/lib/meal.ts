@@ -14,20 +14,24 @@ export function useMealNow(): Meal | null {
   return m;
 }
 export const TIME_OF_DAY: Record<Meal, string> = { breakfast: "morning", lunch: "afternoon", snacks: "evening", dinner: "night", late_night: "night" };
-/** Late at night we offer dinner. */
-export const mealFor = (m: Meal): Meal => (m === "late_night" ? "dinner" : m);
-export const MEAL_LABEL: Record<Meal, string> = { breakfast: "breakfast", lunch: "lunch", snacks: "evening snacks", dinner: "dinner", late_night: "dinner" };
-export const mealQuery = (m: Meal) => ({ queryKey: ["meals", m], staleTime: 5 * 60_000, queryFn: () => api.get<MealMenu>(`/api/recommendations/meals?period=${m}`) });
+export const MEAL_LABEL: Record<Meal, string> = { breakfast: "breakfast", lunch: "lunch", snacks: "evening snacks", dinner: "dinner", late_night: "late-night bites" };
+export const mealQuery = (m: Meal, userId: string) => ({
+  queryKey: ["meals", userId, m],
+  staleTime: 5 * 60_000,
+  refetchInterval: (q: { state: { data: MealMenu | undefined } }) => q.state.data?.weather.available ? 5 * 60_000 : 60_000,
+  refetchOnWindowFocus: true,
+  queryFn: () => api.get<MealMenu>(`/api/recommendations/meals?period=${m}`),
+});
 
 export function weatherWords(w: NowPicks["weather"] | undefined): { adjective: string; line: string | null } {
-  if (!w?.available) return { adjective: "lovely", line: null };
+  if (!w?.available) return { adjective: "lovely", line: w ? "Weather unavailable. Picks still match your meal and preferences." : null };
   if (w.source === "MET Norway forecast") {
-    if (w.raining) return { adjective: "lovely", line: "Rain is forecast, so warm dishes come first." };
-    if (w.mood === "hot") return { adjective: "lovely", line: "Warm weather is forecast, so cooling dishes come first." };
-    if (w.mood === "cool") return { adjective: "lovely", line: "Cool weather is forecast, so warm dishes come first." };
+    if (w.raining) return { adjective: "lovely", line: "Rain is forecast, so we favour warm dishes." };
+    if (w.mood === "hot") return { adjective: "lovely", line: "Warm weather is forecast, so we favour cooling dishes." };
+    if (w.mood === "cool") return { adjective: "lovely", line: "Cool weather is forecast, so we favour warm dishes." };
   }
-  if (w.raining) return { adjective: "rainy", line: "Something hot would be nice in this rain, so warm dishes come first." };
-  if (w.mood === "hot") return { adjective: "hot", line: "It's warm out, so lighter, cooling dishes come first." };
-  if (w.mood === "cool") return { adjective: "cool", line: "It's a bit chilly, so warm dishes come first." };
+  if (w.raining) return { adjective: "rainy", line: "Something hot would be nice in this rain, so we favour warm dishes." };
+  if (w.mood === "hot") return { adjective: "hot", line: "It's warm out, so we favour light, cooling dishes." };
+  if (w.mood === "cool") return { adjective: "cool", line: "It's a bit chilly, so we favour warm dishes." };
   return { adjective: "lovely", line: null };
 }

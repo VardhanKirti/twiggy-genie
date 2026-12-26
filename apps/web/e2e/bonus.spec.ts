@@ -21,13 +21,13 @@ test.describe("time-of-day greeting", () => {
     await page.goto("/");
     const card = page.getByRole("region", { name: /^It.s a \w+ (morning|afternoon|evening|night), E2E\.$/ });
     await expect(card).toBeVisible();
-    await expect(card.getByText(/Would you like me to show ((breakfast|lunch|dinner) items|evening snacks)\?/)).toBeVisible();
+    await expect(card.getByText(/Would you like me to show ((breakfast|lunch|dinner) items|evening snacks|late-night bites)\?/)).toBeVisible();
     await expect(card).not.toContainText(/\d{1,2}:\d{2}/); // no clock
     await expectNoSeriousA11y(page, "home with greeting");
     await card.getByRole("button", { name: "Yes, show me" }).click();
-    await expect(page).toHaveURL(/\/meals\?m=(breakfast|lunch|snacks|dinner)$/);
+    await expect(page).toHaveURL(/\/meals\?m=(breakfast|lunch|snacks|dinner|late_night)$/);
     await expect(page.getByRole("link", { name: "Full menu" }).nth(1)).toBeVisible(); // more than one restaurant
-    for (const [tab, url] of [["breakfast", "breakfast"], ["dinner", "dinner"]] as const) {
+    for (const [tab, url] of [["breakfast", "breakfast"], ["late-night bites", "late_night"], ["dinner", "dinner"]] as const) {
       await page.getByRole("button", { name: tab }).click();
       await expect(page).toHaveURL(new RegExp(`m=${url}$`));
       await expect(page.getByRole("link", { name: "Full menu" }).first()).toBeVisible();

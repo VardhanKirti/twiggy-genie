@@ -44,7 +44,7 @@ For assistants connected with a user or OAuth token, an order that needs extra c
 * The server trusts forwarded client addresses (it sits behind a proxy), so per-address rate limits can be dodged by a caller that spoofs them.
 * Concurrency guarantees were exercised on PGlite (single connection). Re-verify on PostgreSQL (CI job provided).
 * Group orders re-check members' constraints at join, add and finalize, not at the host's final placement (the host's own rules are re-checked there). A member who adds an allergen after finalize is not re-validated.
-* Weather requests go to Open-Meteo with a rounded city-centre coordinate only; if it is down the feature degrades to time of day.
+* Open-Meteo and the MET Norway fallback receive the public city centre or a delivery area rounded to 0.1° (roughly 10 km). Weather requests omit names, street addresses and account IDs. If both sources fail, meal timing still works.
 * No dependency audit result is recorded yet.
 
 ## Reporting

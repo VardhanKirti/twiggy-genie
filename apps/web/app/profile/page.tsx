@@ -20,7 +20,7 @@ function SafetyForm({ profile, onSaved }: { profile: Profile; onSaved: () => voi
   const [other, setOther] = useState(profile.allergens.filter((a) => !known.includes(a)).join(", "));
   const save = useMutation({
     mutationFn: (b: Record<string, unknown>) => api.patch<Profile>("/api/profile", b),
-    onSuccess: async () => { onSaved(); await qc.invalidateQueries({ queryKey: qk.me }); await qc.invalidateQueries({ queryKey: qk.cart }); qc.removeQueries({ queryKey: ["menu"] }); qc.removeQueries({ queryKey: ["dish-search"] }); },
+    onSuccess: async () => { onSaved(); await qc.invalidateQueries({ queryKey: qk.me }); await qc.invalidateQueries({ queryKey: qk.cart }); qc.removeQueries({ queryKey: ["menu"] }); qc.removeQueries({ queryKey: ["dish-search"] }); qc.removeQueries({ queryKey: ["meals"] }); qc.removeQueries({ queryKey: qk.now }); },
   });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const f = new FormData(e.currentTarget); const budget = String(f.get("budget") ?? "").trim(); const addr = String(f.get("address") ?? "").trim();
@@ -68,7 +68,7 @@ function ConnectedApps() {
 
 function PreferencesCard({ prefs }: { prefs: Preferences }) {
   const qc = useQueryClient();
-  const upd = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<Preferences>("/api/preferences", b), onSuccess: (d) => qc.setQueryData(qk.prefs, d) });
+  const upd = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<Preferences>("/api/preferences", b), onSuccess: (d) => { qc.setQueryData(qk.prefs, d); qc.removeQueries({ queryKey: ["meals"] }); qc.removeQueries({ queryKey: qk.now }); } });
   const reset = useMutation({ mutationFn: () => api.del<Preferences>("/api/preferences"), onSuccess: (d) => qc.setQueryData(qk.prefs, d) });
   const fav = prefs.explicit.favorite_cuisines; const inf = prefs.inferred;
   return (

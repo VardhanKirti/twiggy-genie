@@ -1,8 +1,9 @@
 import { CITY_CENTROIDS, estimateEta, evaluateDish } from "@twiggy/core";
-import { eq } from "drizzle-orm";
-import { dishes, restaurants, userPreferences } from "../db/schema.js";
+import { eq, inArray } from "drizzle-orm";
+import { carts, dishes, restaurants, userPreferences } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { toPolicyDish, toPolicyRestaurant } from "./catalog.js";
+import { cartLimits } from "./cart.js";
 import { constraintsFor, getProfile } from "./profile.js";
 
 /**
@@ -10,7 +11,7 @@ import { constraintsFor, getProfile } from "./profile.js";
  *  - Eligibility is the SAME policy engine as everything else: unsafe or closed dishes can never appear.
  *  - Time and weather only RE-RANK eligible dishes; they never admit anything.
  *  - Meal/weather labels below are our own editorial heuristics (the dataset has no such field) and are described that way.
- *  - Weather comes from a real provider (Open-Meteo, no key). If it is unreachable we say so and omit weather reasons: nothing is guessed.
+ *  - Open-Meteo supplies current conditions. MET Norway supplies a labelled forecast when needed.
  */
 export type Period = "breakfast" | "lunch" | "snacks" | "dinner" | "late_night";
 export const PERIOD_LABEL: Record<Period, string> = { breakfast: "breakfast", lunch: "lunch", snacks: "evening snacks", dinner: "dinner", late_night: "a late-night bite" };
@@ -38,29 +39,44 @@ export interface Weather { source: string; observed_at: string; temperature_c: n
 export interface WeatherProvider { current(city: string, lat: number, lng: number): Promise<Weather | null> }
 
 const RAIN_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]);
-/** Open-Meteo (https://open-meteo.com): free, no key. Only a city-centre coordinate leaves the server. 15-minute success cache and short failure cache. */
+/** Cache by coarse area. Parallel requests for the same area share one provider lookup. */
 export function openMeteo(fetchImpl: typeof fetch = fetch, nowMs: () => number = Date.now): WeatherProvider {
   const cache = new Map<string, { at: number; w: Weather | null }>();
+  const pending = new Map<string, Promise<Weather | null>>();
   return {
     async current(city, lat, lng) {
-      const hit = cache.get(city);
+      const key = `${city}:${lat.toFixed(2)}:${lng.toFixed(2)}`;
+      const hit = cache.get(key);
       if (hit && nowMs() - hit.at < (hit.w ? 15 * 60_000 : 30_000)) return hit.w;
-      let w: Weather | null = null;
-      try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lng.toFixed(2)}&current=temperature_2m,precipitation,weather_code&timezone=auto`;
-        const res = await fetchImpl(url, { signal: AbortSignal.timeout(4500) });
-        if (res.ok) {
-          const j = (await res.json()) as { current?: { time?: string; temperature_2m?: number; precipitation?: number; weather_code?: number } };
-          const c = j.current;
-          if (c && typeof c.temperature_2m === "number" && typeof c.precipitation === "number")
-            w = { source: "Open-Meteo", observed_at: c.time ?? new Date(nowMs()).toISOString(), temperature_c: c.temperature_2m, precipitation_mm: c.precipitation, raining: c.precipitation > 0.1 || RAIN_CODES.has(c.weather_code ?? -1) };
-        }
-      } catch { w = null; }
-      if (!w) w = await forecastFallback(fetchImpl, lat, lng, nowMs());
-      cache.set(city, { at: nowMs(), w });
-      return w;
+      const existing = pending.get(key);
+      if (existing) return existing;
+      const lookup = (async () => {
+        const w = await currentConditions(fetchImpl, lat, lng, nowMs)
+          ?? await forecastFallback(fetchImpl, lat, lng, nowMs());
+        if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+        cache.set(key, { at: nowMs(), w });
+        return w;
+      })();
+      pending.set(key, lookup);
+      try { return await lookup; } finally { pending.delete(key); }
     },
   };
+}
+
+async function currentConditions(fetchImpl: typeof fetch, lat: number, lng: number, nowMs: () => number): Promise<Weather | null> {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lng.toFixed(2)}&current=temperature_2m,precipitation,weather_code&timezone=UTC`;
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(4500) });
+    if (!res.ok) return null;
+    const j = await res.json() as { current?: { time?: string; temperature_2m?: number; precipitation?: number; weather_code?: number } };
+    const c = j.current;
+    if (!c?.time || typeof c.temperature_2m !== "number" || !Number.isFinite(c.temperature_2m) ||
+        typeof c.precipitation !== "number" || !Number.isFinite(c.precipitation) || c.precipitation < 0) return null;
+    const observed = Date.parse(c.time.endsWith("Z") ? c.time : c.time + "Z");
+    if (!Number.isFinite(observed) || Math.abs(nowMs() - observed) > 45 * 60_000) return null;
+    return { source: "Open-Meteo", observed_at: new Date(observed).toISOString(), temperature_c: c.temperature_2m,
+      precipitation_mm: c.precipitation, raining: c.precipitation > 0.1 || RAIN_CODES.has(c.weather_code ?? -1) };
+  } catch { return null; }
 }
 
 /** Nearby forecast, explicitly labelled as such. Never use an old observation or make up a temperature. */
@@ -76,7 +92,14 @@ async function forecastFallback(fetchImpl: typeof fetch, lat: number, lng: numbe
       time: string;
       data: { instant: { details: { air_temperature: number } }; next_1_hours?: { details: { precipitation_amount: number } } };
     }> } };
-    const point = data.properties?.timeseries?.find(p => Math.abs(Date.parse(p.time) - now) <= 3600_000);
+    const points = data.properties?.timeseries ?? [];
+    const point = points.find(p => {
+      const age = now - Date.parse(p.time);
+      return age >= 0 && age < 3600_000 && p.data.next_1_hours;
+    }) ?? points.find(p => {
+      const until = Date.parse(p.time) - now;
+      return until > 0 && until <= 3600_000 && p.data.next_1_hours;
+    });
     const temp = point?.data.instant.details.air_temperature;
     const rain = point?.data.next_1_hours?.details.precipitation_amount;
     if (!point || typeof temp !== "number" || !Number.isFinite(temp) || typeof rain !== "number" || !Number.isFinite(rain) || rain < 0) return null;
@@ -90,17 +113,22 @@ export function moodOf(w: Weather): Mood { return w.raining ? "rainy" : w.temper
 /** Every policy-eligible dish that suits the meal, ranked. Both the home shelf and the meal menus come from here. */
 async function rank(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider | undefined }, at: Date, wanted?: Period) {
   const profile = await getProfile(ctx.db, userId);
-  const cons = constraintsFor(profile);
+  const [cart] = await ctx.db.select({ safety: carts.requestSafety, cap: carts.maxTotalPaise }).from(carts).where(eq(carts.userId, userId));
+  const limits = cartLimits(cart?.safety ?? {});
+  const cons = constraintsFor(profile, limits);
   const period = wanted ?? periodAt(at);
   const centre = CITY_CENTROIDS[profile.city]!;
-  const weather = deps.weather ? await deps.weather.current(profile.city, centre.lat, centre.lng) : null;
+  // The default delivery point is the public city centre. For a custom point, share only a broad area.
+  const area = profile.lat === centre.lat && profile.lng === centre.lng ? centre
+    : { lat: Number(profile.lat.toFixed(1)), lng: Number(profile.lng.toFixed(1)) };
+  const weather = deps.weather ? await deps.weather.current(profile.city, area.lat, area.lng) : null;
   const mood = weather ? moodOf(weather) : null;
   const [pref] = await ctx.db.select().from(userPreferences).where(eq(userPreferences.userId, userId));
   const fav = new Set(pref?.favoriteCuisines ?? []); const avoid = new Set(pref?.avoidCuisines ?? []);
 
   const rs = await ctx.db.select().from(restaurants).where(eq(restaurants.city, profile.city));
   const rm = new Map(rs.filter((r) => r.isOpen && !avoid.has(r.cuisine)).map((r) => [r.id, r]));
-  const all = await ctx.db.select().from(dishes);
+  const all = rm.size ? await ctx.db.select().from(dishes).where(inArray(dishes.restaurantId, [...rm.keys()])) : [];
   const picks: { d: typeof all[number]; r: typeof rs[number]; eta: number | null; score: number; reasons: string[] }[] = [];
   for (const d of all) {
     const r = rm.get(d.restaurantId); if (!r) continue;
@@ -108,9 +136,11 @@ async function rank(ctx: Ctx, userId: string, deps: { weather?: WeatherProvider 
     const base = baseName(d.name);
     if (!MEAL[period].has(base)) continue;
     const eta = estimateEta([d.prepMinutes], { lat: r.lat, lng: r.lng }, { lat: profile.lat, lng: profile.lng });
+    if (cart?.cap != null && d.pricePaise > cart.cap) continue;
+    if (limits.maxEtaMinutes !== undefined && (!eta || eta.minutes > limits.maxEtaMinutes)) continue;
     const reasons = [`A typical ${PERIOD_LABEL[period]} dish`];
     let score = 3 + d.rating / 5 - Math.min(eta?.minutes ?? 60, 60) / 120;
-    if (mood === "rainy" || mood === "cool") { if (WARM.has(base) || d.spiceLevel >= 3) { score += 1.5; reasons.push(mood === "rainy" ? "Warm comfort food for the rain" : "Warm food for cooler weather"); } }
+    if (mood === "rainy" || mood === "cool") { if (WARM.has(base) || d.spiceLevel >= 3) { score += 1.5; reasons.push(mood === "rainy" ? (weather?.source === "MET Norway forecast" ? "Warm food for forecast rain" : "Warm comfort food for the rain") : "Warm food for cooler weather"); } }
     if (mood === "hot") { if (COOLING.has(base)) { score += 1.5; reasons.push("Light and cooling for hot weather"); } else if (d.spiceLevel >= 4) score -= 0.5; }
     if (fav.has(r.cuisine)) { score += 0.7; reasons.push(`You like ${r.cuisine}`); }
     if (pref?.spicePreference != null && Math.abs(d.spiceLevel - pref.spicePreference) <= 1) { score += 0.3; reasons.push("Matches your spice preference"); }

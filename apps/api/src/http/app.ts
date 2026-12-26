@@ -15,7 +15,7 @@ import { OPS, opByName, resetCartLimits } from "../ops.js";
 import { createMcpServer, execute, normalizeArgs } from "../mcp/server.js";
 import { runRedTeam } from "../redteam.js";
 import {
-  ProfileInput, SignupInput, createEvalUser, createSession, destroySession, isOAuthToken, login, parseEvalTokenInput, signup, userFromBearer, userFromSession,
+  DEMO_EMAIL, ProfileInput, SignupInput, createEvalUser, createSession, destroySession, isOAuthToken, login, parseEvalTokenInput, signup, userFromBearer, userFromSession,
 } from "../services/auth.js";
 import { approveOrder, pendingApprovals } from "../services/approvals.js";
 import { eventsSince, getOrder } from "../services/orders.js";
@@ -174,7 +174,10 @@ export async function buildApp(o: AppOptions) {
   app.post("/api/auth/login", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
     const b = z.object({ email: z.string().email(), password: z.string().min(1).max(128) }).strict().parse(req.body);
     // The address limit above can be dodged by faking X-Forwarded-For, so failed guesses are also counted per account.
-    const key = b.email.toLowerCase(), now = ctx.now().getTime(), seen = failedLogins.get(key);
+    // A failed public demo login must not lock out unrelated visitors.
+    const address = b.email.toLowerCase();
+    const key = address === DEMO_EMAIL ? `${address}:${req.ip}` : address;
+    const now = ctx.now().getTime(), seen = failedLogins.get(key);
     const failed = seen && seen.until > now ? seen : { n: 0, until: now + 15 * 60_000 };
     if (failed.n >= 10) throw new AppError("RATE_LIMITED", "Too many failed sign-ins for this account. Try again in a few minutes.", {}, 429);
     const uid = await login(ctx, b.email, b.password).catch((e) => {

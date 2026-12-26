@@ -10,7 +10,14 @@ The evaluation suite covers all 40 supplied intents and 25 scripted MCP tasks, w
 
 ## Test access
 
-1. **Web** — [Create your own test account](https://twiggy-genie-indol-three.vercel.app/signup) with a unique email, a name and a password of at least eight characters. Choose Bengaluru, vegetarian, peanut allergy and ₹500. Leave the address blank for the city default. [Sign back in](https://twiggy-genie-indol-three.vercel.app/login) with the same credentials. Your cart and order history are private to your account.
+1. **Web** — [Log in with the public demo credentials](https://twiggy-genie-indol-three.vercel.app/login).
+
+   | Email | Password |
+   |---|---|
+   | `demo@twiggy.test` | `ExploreTwiggy2026` |
+
+   Each demo login starts a private session with an **empty cart and no past orders**. The sample profile uses Bengaluru, vegetarian dishes, a peanut allergy and a ₹500 default budget. A new login starts over. To keep your history across logins, [create your own account](https://twiggy-genie-indol-three.vercel.app/signup).
+
 2. **Chat** — Open [Genie](https://twiggy-genie-indol-three.vercel.app/genie) and ask “Show me vegetarian dishes under ₹300 without peanuts.” Pick a numbered option, then say “make it two.” Review the total and the safety receipt. Try “yes?” to see the approval stop. Ask for a fresh summary, then use **Approve & place order**. If the total exceeds your default budget, confirm the higher total separately. Check [orders](https://twiggy-genie-indol-three.vercel.app/orders) for tracking.
 3. **MCP** — Use the token command below for a fresh user without a browser login. Try `search_restaurants`, `add_to_cart`, `view_cart` and `preview_order`. For a safety check, try adding a dish priced above ₹200 with `max_total_inr: 200`. Call `clear_cart` and retry the same dish without the cap. Both attempts should return `BUDGET_EXCEEDED`.
 

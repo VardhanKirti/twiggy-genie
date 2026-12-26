@@ -72,7 +72,12 @@ export async function createUserWithProfile(
   return id;
 }
 
+// These public credentials only start a new session. They never unlock a stored account.
+export const DEMO_EMAIL = "demo@twiggy.test";
+const DEMO_PASSWORD = "ExploreTwiggy2026";
+
 export async function signup(ctx: Ctx, input: z.infer<typeof SignupInput>): Promise<string> {
+  if (input.email === DEMO_EMAIL) throw new AppError("CONFLICT", "This email is reserved for demo access.", {}, 409);
   const exists = await ctx.db.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1);
   if (exists.length) throw new AppError("CONFLICT", "An account with this email already exists.", {}, 409);
   return createUserWithProfile(ctx, {
@@ -81,7 +86,15 @@ export async function signup(ctx: Ctx, input: z.infer<typeof SignupInput>): Prom
 }
 
 export async function login(ctx: Ctx, email: string, password: string): Promise<string> {
-  const [u] = await ctx.db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
+  const address = email.trim().toLowerCase();
+  if (address === DEMO_EMAIL) {
+    if (password !== DEMO_PASSWORD) throw new AppError("UNAUTHENTICATED", "Invalid email or password.", {}, 401);
+    return createUserWithProfile(ctx, {
+      email: `demo-${newId("visitor")}@twiggy.invalid`, name: "Demo Visitor", passwordHash: null, isEval: false,
+      profile: { city: "Bengaluru", diet: "veg", allergens: ["peanut"], default_budget: 500 },
+    });
+  }
+  const [u] = await ctx.db.select().from(users).where(eq(users.email, address)).limit(1);
   const ok = await verifyPassword(password, u?.passwordHash ?? DUMMY_HASH); // constant-ish time on unknown user
   if (!u || !u.passwordHash || !ok) throw new AppError("UNAUTHENTICATED", "Invalid email or password.", {}, 401);
   return u.id;

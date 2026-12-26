@@ -41,6 +41,35 @@ describe("web session auth (M1)", () => {
     expect(bad.json().error.message).toBe(none.json().error.message);
   });
 
+  it("public demo credentials start an isolated web account on every login", async () => {
+    const credentials = { email: "demo@twiggy.test", password: "ExploreTwiggy2026" };
+    const login = (password: string) => app.inject({ method: "POST", url: "/api/auth/login", payload: { ...credentials, password } });
+    const tool = (cookie: string, name: string, payload: object = {}) => app.inject({
+      method: "POST", url: "/api/tools/" + name, headers: { cookie, ...write }, payload,
+    });
+    expect((await login("wrong-password")).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody(credentials.email) })).statusCode).toBe(409);
+    const first = await login(credentials.password);
+    expect(first.statusCode).toBe(200);
+    const a = cookieOf(first);
+    expect((await tool(a, "view_cart")).json().items).toEqual([]);
+    expect((await tool(a, "list_orders")).json().orders).toEqual([]);
+    const dish = await findDish(dbContext, (d, r) => r.isOpen && d.vegType === "veg" && d.pricePaise <= 25000 && !d.allergens.includes("peanut"), "Bengaluru");
+    const add = () => tool(a, "add_to_cart", { dish_id: dish.id });
+    expect((await add()).statusCode).toBe(200);
+    const preview = await tool(a, "preview_order");
+    expect((await tool(a, "place_order", { confirmation_id: preview.json().confirmation_id })).statusCode).toBe(200);
+    expect((await add()).statusCode).toBe(200);
+    const second = await login(credentials.password);
+    expect(second.statusCode).toBe(200);
+    expect(second.json().user_id).not.toBe(first.json().user_id);
+    const b = cookieOf(second);
+    expect((await tool(b, "view_cart")).json().items).toEqual([]);
+    expect((await tool(b, "list_orders")).json().orders).toEqual([]);
+    expect((await tool(a, "view_cart")).json().items).toHaveLength(1);
+    expect((await tool(a, "list_orders")).json().orders).toHaveLength(1);
+  });
+
   it("rejects duplicate emails, short passwords and unknown fields (no privilege smuggling)", async () => {
     await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody("a3@example.com") });
     expect((await app.inject({ method: "POST", url: "/api/auth/signup", payload: signupBody("a3@example.com") })).statusCode).toBeGreaterThanOrEqual(400);

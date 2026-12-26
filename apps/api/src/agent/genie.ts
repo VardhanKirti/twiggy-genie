@@ -322,6 +322,14 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
           "आप क्या करवाना चाहते हैं? सीधे बताइए। मैंने कुछ नहीं बदला है।"));
         return await finish();
       }
+      if (explicit.ingredients.length) {
+        route = "clarify";
+        sink({ type: "route", route, constraints: state.constraints });
+        say(inUserLanguage(userText, "The menu cannot verify that ingredient exclusion. I haven't added anything. What else would you like?",
+          "Menu mein is ingredient ki jaankari nahi hai. Maine kuch add nahi kiya. Aur kya chahiye?",
+          "मेन्यू में इस सामग्री की जानकारी नहीं है। मैंने कुछ नहीं जोड़ा है। आप और क्या चाहेंगे?"));
+        return await finish();
+      }
       if (explicit.maxEtaMinutes !== undefined) state.constraints.maxEtaMinutes = explicit.maxEtaMinutes;
       if (explicit.price && explicit.perDish) state.constraints.maxPriceInr = explicit.price;
       if (explicit.price && !explicit.perDish && /\b(?:budget|total|whole|altogether)\b|कुल|बजट/i.test(userText)) {

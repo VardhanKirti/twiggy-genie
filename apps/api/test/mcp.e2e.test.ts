@@ -185,6 +185,36 @@ describe("MCP argument handling", () => {
 });
 
 describe("a refused call keeps its limits", () => {
+  it("isolates browsing attempts without weakening an actual order limit", async () => {
+    const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const search = async (args: Record<string, unknown> = {}) => (await call(c, "search_restaurants", args)).structuredContent!;
+    const baseline = (await search()).eligible_dish_count;
+    expect(baseline).toBeGreaterThan(0);
+    expect((await search({ query: "under ₹40" })).eligible_dish_count).toBe(0);
+    expect((await search({ query: "under ₹500" })).eligible_dish_count).toBeGreaterThan(0);
+    expect((await search()).eligible_dish_count).toBe(baseline);
+    expect((await search({ max_eta_minutes: 5 })).eligible_dish_count).toBe(0);
+    expect((await search()).eligible_dish_count).toBe(baseline);
+    expect((await search({ query: "paneer without onion" })).eligible_dish_count).toBe(0);
+    expect((await call(c, "add_to_cart", { dish_id: "D0001" })).isError).toBe(true);
+    expect((await search({ query: "paneer" })).eligible_dish_count).toBeGreaterThan(0);
+    expect((await search()).eligible_dish_count).toBe(baseline);
+    expect((await call(c, "add_to_cart", { dish_id: "D0001" })).isError).toBeFalsy();
+    await c.close();
+  });
+
+  it("keeps a selected search ceiling through checkout without leaking it into the next browse", async () => {
+    const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const initial = await call(c, "search_restaurants", { max_price: 300, max_eta_minutes: 60 });
+    const dish = initial.structuredContent!.results[0].dishes[0];
+    const add = await call(c, "add_to_cart", { dish_id: dish.dish_id });
+    expect(add.structuredContent!.request_limits).toMatchObject({ max_price_inr: 300, max_eta_minutes: 60 });
+    await call(c, "search_restaurants", {});
+    const cart = await call(c, "view_cart");
+    expect(cart.structuredContent!.request_limits).toMatchObject({ max_price_inr: 300, max_eta_minutes: 60 });
+    await c.close();
+  });
+
   it("remembers search-only limits and permits explicit changes to price and time only", async () => {
     const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
     const fraction = await call(c, "search_restaurants", { max_price: 199.999 });
@@ -199,7 +229,7 @@ describe("a refused call keeps its limits", () => {
   });
   it("rejects unknown safety arguments without adding anything", async () => {
     const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
-    for (const args of [{ nut_free: true }, { no_dairy: true }, { dairy_free: true }, { jain_only: true }, { note: "severe dairy allergy" }]) {
+    for (const args of [{ lactose: true }, { nut_free: true }, { no_dairy: true }, { dairy_free: true }, { jain_only: true }, { note: "severe dairy allergy" }]) {
       const result = await call(c, "add_to_cart", { dish_id: "D0001", ...args });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).toContain("VALIDATION_ERROR");

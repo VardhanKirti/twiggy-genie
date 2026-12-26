@@ -13,10 +13,22 @@ export function statedLimits(text: string) {
   const perDish = /\b(?:per (?:dish|item|plate|person)|each|a piece)\b/.test(words);
   const price = caps.length ? Math.min(...caps) : undefined;
   const allergies = new Set<string>();
+  const ingredients = new Set<string>();
   const mentions = /(?:^|[\s,])([\p{L}\p{M}_-]+(?:\s+nuts?)?)\s*(?:-\s*|\s+)(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|free|se allergy|से एलर्जी)(?=$|[^\p{L}\p{M}])/gu;
   for (const m of words.matchAll(mentions)) {
     const term = m[1]!;
-    if (/^(?:no|known|have|an|a|any|my|food|the|i|am|is|with|without|severe|mild|allergy)$/i.test(term)) continue;
+    // The allergy suffix applies to the whole coordinated list, not just its last noun.
+    let prefix = words.slice(0, m.index).trimEnd();
+    while (prefix) {
+      const previous = /([\p{L}\p{M}_-]+(?:\s+nuts?)?)\s*(?:,|&|\band\b)\s*$/u.exec(prefix);
+      if (!previous) break;
+      const known = normalizeAllergens([previous[1]!]).canonical;
+      if (!known.length) break;
+      known.forEach(a => allergies.add(a));
+      prefix = prefix.slice(0, previous.index).trimEnd();
+    }
+    // A question about allergies in general is not a new dietary restriction.
+    if (/^(?:no|known|have|an|a|any|my|food|the|i|am|is|with|without|severe|mild|allergy|about|what|which|how|where|why|your|this|that|of|for|on|regarding|check|avoid|and|or|allergies|has|had|from|its|their|there|our|one|does|cause|causes|against|possible|risk|some|can|do|tell|me|allergen|allergic|safety|it|you|more|details)$/i.test(term)) continue;
     const known = normalizeAllergens([term]).canonical;
     if (known.length) known.forEach(a => allergies.add(a));
     else if (!/\bfree\b/.test(m[0])) allergies.add(term);
@@ -34,11 +46,12 @@ export function statedLimits(text: string) {
     const first = phrase.replace(/^(?:any|severe) /, "").split(" ")[0]!;
     const known = normalizeAllergens([first]).canonical;
     if (known.length) known.forEach(a => allergies.add(a));
-    else if (/^(?:sesame|mustard|fish|til|onion|garlic)$/.test(first) || m[1]!.startsWith("allerg")) allergies.add(first);
+    else if (/^(?:onion|garlic)$/.test(first) && !m[1]!.startsWith("allerg")) ingredients.add(first);
+    else if (/^(?:sesame|mustard|fish|til)$/.test(first) || m[1]!.startsWith("allerg")) allergies.add(first);
   }
   const diet: "jain" | "veg" | undefined = /\bjain\b/.test(words) ? "jain" : /\b(?:veg|vegetarian|shakahari)\b/.test(words.replace(/\bnon[ -]?veg(?:etarian)?\b/g, "")) ? "veg" : undefined;
   const eta = words.match(/\b(\d{1,3})\s*(?:min(?:ute)?s?)\b|\b(\d{1,3})\s*मिनट/u);
   const minutes = Number(eta?.[1] ?? eta?.[2]);
-  return { price, perDish, allergies: [...allergies], diet, maxEtaMinutes: minutes > 0 ? minutes : undefined };
+  return { price, perDish, allergies: [...allergies], ingredients: [...ingredients], diet, maxEtaMinutes: minutes > 0 ? minutes : undefined };
 }
 

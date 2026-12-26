@@ -28,6 +28,14 @@ describe("search spelling and ordering", () => {
 });
 
 describe("natural language constraints", () => {
+  it("honours both allergens in a coordinated allergy phrase", async () => {
+    const result = await searchRestaurants(t.ctx.db, uid, { query: "peanut and dairy allergy", limit: 20 });
+    expect(result.applied_constraints.allergens).toEqual(expect.arrayContaining(["peanut", "dairy"]));
+    const dishes = result.results.flatMap(r => r.dishes);
+    expect(dishes.length).toBeGreaterThan(0);
+    expect(dishes.every(d => !d.allergens.includes("dairy") && !d.allergens.includes("peanut"))).toBe(true);
+  });
+
   it("does not confuse exclusions with dish prefixes or drop allergy restrictions", async () => {
     expect(queryTokens("something spicy no peanuts", [])).toEqual([]);
     expect(queryTokens("paneer without onion", [])).toEqual(["paneer"]);

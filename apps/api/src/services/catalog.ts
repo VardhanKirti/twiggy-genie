@@ -37,7 +37,7 @@ export interface SearchParams {
   max_total_inr?: number | undefined;
   replace_max_price?: boolean | undefined;
   replace_max_eta?: boolean | undefined;
-  /** A new user-stated budget may widen this search without altering the cart. */
+  /** A new user-stated budget may widen this search. */
   replace_max_total?: boolean | undefined;
   min_rating?: number | undefined;
   max_eta_minutes?: number | undefined;
@@ -134,7 +134,7 @@ export async function searchRestaurants(db: Db, userId: string, input: SearchPar
   const split = (s: string | undefined) => (s ? splitJoined(s, catalogueNames) : s);
   const p: SearchParams = { ...input, query: split(input.query), request_text: split(input.request_text) };
   const stated = statedLimits(p.query ?? "");
-  const restricted = [...new Set([...(p.exclude_allergens ?? []), ...stated.allergies])];
+  const restricted = [...new Set([...(p.exclude_allergens ?? []), ...stated.allergies, ...stated.ingredients])];
   const requestedDiet = p.diet || stated.diet ? stricterDiet(p.diet ?? "nonveg", stated.diet ?? "nonveg") : undefined;
   const totalInQuery = /\b(?:budget|total|altogether|whole order)\b/i.test(p.query ?? "") && !stated.perDish;
   const total = Math.min(p.max_total_inr ?? Infinity, totalInQuery ? stated.price ?? Infinity : Infinity);

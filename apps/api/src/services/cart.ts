@@ -4,7 +4,7 @@ import type { Db } from "../db/client.js";
 import { cartItems, carts, confirmations, dishes, groupItems, groupOrders, restaurants } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError, type ErrorCode } from "../lib/errors.js";
-import { newId } from "../lib/ids.js";
+import { canonicalJson, newId } from "../lib/ids.js";
 import { suggestAlternatives, toPolicyDish, toPolicyRestaurant, type DishRow, type RestaurantRow } from "./catalog.js";
 import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
 
@@ -63,9 +63,10 @@ export async function viewCart(db: Db | Tx, userId: string) {
   const profile = await getProfile(db as Db, userId);
   const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
   const lines = cart ? await loadLines(db, cart.id) : [];
-  const cons = constraintsFor(profile, { ...cart?.requestSafety, maxTotalPaise: cart?.maxTotalPaise ?? undefined });
+  const safety = cartLimits(cart?.requestSafety ?? {});
+  const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cart?.maxTotalPaise ?? undefined });
   const ev = evaluateCart(cons, toPolicyLines(lines));
-  const { eta, violation } = cartEta(lines, profile, cart?.requestSafety.maxEtaMinutes);
+  const { eta, violation } = cartEta(lines, profile, safety.maxEtaMinutes);
   if (violation) ev.violations.push(violation);
   return {
     cart_id: cart?.id ?? null,
@@ -80,10 +81,10 @@ export async function viewCart(db: Db | Tx, userId: string) {
     request_budget_inr: cart?.maxTotalPaise ? cart.maxTotalPaise / 100 : null,
     // Limits stated for this order (by an assistant or Genie), so the person can see them and clear them.
     request_limits: {
-      max_price_inr: cart?.requestSafety.maxPricePaise == null ? null : cart.requestSafety.maxPricePaise / 100,
-      max_eta_minutes: cart?.requestSafety.maxEtaMinutes ?? null,
+      max_price_inr: safety.maxPricePaise == null ? null : safety.maxPricePaise / 100,
+      max_eta_minutes: safety.maxEtaMinutes ?? null,
       diet: cart?.requestSafety.diet && stricterDiet(profile.diet as Diet, cart.requestSafety.diet) !== profile.diet ? cart.requestSafety.diet : null,
-      exclude_allergens: [...(cart?.requestSafety.extraAllergens ?? [])],
+      exclude_allergens: [...(safety.extraAllergens ?? [])],
     },
     eta,
     issues: ev.violations,
@@ -92,16 +93,47 @@ export async function viewCart(db: Db | Tx, userId: string) {
   };
 }
 
+/** Search price and ETA are provisional. The next search replaces them, while real cart limits survive. */
+export async function rememberSearch(ctx: Ctx, userId: string, opts: CartRequest, hasResults: boolean, ingredients: string[] = []) {
+  await ctx.db.transaction(async tx => {
+    const hasLimits = opts.maxPricePaise !== undefined || opts.maxEtaMinutes !== undefined ||
+      opts.maxTotalPaise !== undefined || opts.diet || opts.extraAllergens?.length || ingredients.length;
+    if (!hasLimits) {
+      const [row] = await tx.select({ safety: carts.requestSafety }).from(carts).where(eq(carts.userId, userId));
+      if (!row?.safety.search) return;
+    }
+    const cart = await ensureCart(tx, userId);
+    // The most recent search constrains a direct add, even if it found nothing. A new search supersedes it.
+    const search = opts.maxPricePaise !== undefined || opts.maxEtaMinutes !== undefined || ingredients.length
+      ? { maxPricePaise: opts.maxPricePaise, maxEtaMinutes: opts.maxEtaMinutes, ...(ingredients.length ? { extraAllergens: ingredients } : {}) }
+      : undefined;
+    const requestSafety = tightenRequest(cart.requestSafety, {
+      extraAllergens: opts.extraAllergens, diet: hasResults ? opts.diet : undefined,
+      maxPricePaise: hasResults && opts.replaceMaxPrice ? opts.maxPricePaise : undefined,
+      maxEtaMinutes: hasResults && opts.replaceMaxEta ? opts.maxEtaMinutes : undefined,
+      replaceMaxPrice: opts.replaceMaxPrice, replaceMaxEta: opts.replaceMaxEta,
+    });
+    const maxTotalPaise = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal);
+    await saveLimits(ctx, tx, cart, { ...requestSafety, ...(search ? { search } : {}) }, maxTotalPaise);
+  });
+}
+
+async function saveLimits(ctx: Ctx, tx: Tx, cart: typeof carts.$inferSelect, requestSafety: typeof cart.requestSafety, maxTotalPaise: number | null) {
+  const stored = JSON.parse(JSON.stringify(requestSafety));
+  if (maxTotalPaise === cart.maxTotalPaise && canonicalJson(stored) === canonicalJson(cart.requestSafety)) return;
+  await tx.update(carts).set({ requestSafety, maxTotalPaise, version: cart.version + 1, updatedAt: ctx.now() }).where(eq(carts.id, cart.id));
+  await tx.update(confirmations).set({ supersededAt: ctx.now() })
+    .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));
+}
+
 /** A limit stated in a call that was then refused still stands: the next call must not slip past it by leaving it out. */
 export async function rememberRequest(ctx: Ctx, userId: string, opts: CartRequest) {
   await ctx.db.transaction(async (tx) => {
     const cart = await ensureCart(tx, userId);
-    const requestSafety = tightenRequest(cart.requestSafety, opts);
+    // A refused mutation remembers its own stated limits, without turning browsing filters into permanent ones.
+    const requestSafety = { ...tightenRequest(cart.requestSafety, opts), ...(cart.requestSafety.search ? { search: cart.requestSafety.search } : {}) };
     const maxTotalPaise = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal);
-    if (maxTotalPaise === cart.maxTotalPaise && JSON.stringify(requestSafety) === JSON.stringify(cart.requestSafety)) return;
-    await tx.update(carts).set({ requestSafety, maxTotalPaise, version: cart.version + 1, updatedAt: ctx.now() }).where(eq(carts.id, cart.id));
-    await tx.update(confirmations).set({ supersededAt: ctx.now() })
-      .where(and(eq(confirmations.cartId, cart.id), isNull(confirmations.consumedAt), isNull(confirmations.supersededAt)));
+    await saveLimits(ctx, tx, cart, requestSafety, maxTotalPaise);
   });
 }
 
@@ -113,6 +145,11 @@ export function tightenRequest(previous: RequestConstraints, next: CartRequest):
     diet: stricterDiet(previous.diet ?? "nonveg", next.diet ?? "nonveg"),
     extraAllergens: [...new Set([...(previous.extraAllergens ?? []), ...(next.extraAllergens ?? [])])],
   };
+}
+
+/** Apply the latest browsing filters only at the point where a cart change or preview is attempted. */
+export function cartLimits(request: typeof carts.$inferSelect.requestSafety): RequestConstraints {
+  return request.search ? tightenRequest(request, request.search) : request;
 }
 
 /** Only explicitly restated numeric limits can be raised. Diet and allergens always accumulate. */
@@ -161,7 +198,8 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Car
       }
 
       const cap = hardCap(cart.maxTotalPaise, opts.maxTotalPaise, opts.replaceMaxTotal) ?? undefined;
-      const safety = tightenRequest(cart.requestSafety, opts);
+      const safety = op.kind === "clear" || op.kind === "remove"
+        ? cart.requestSafety : tightenRequest(cartLimits(cart.requestSafety), opts);
       if (op.kind !== "remove" && op.kind !== "clear" && current.size) {
         const ds = await tx.select().from(dishes).where(inArray(dishes.id, [...current.keys()]));
         const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
@@ -196,7 +234,7 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Car
     if (e instanceof AppError && (op.kind === "add" || op.kind === "replace") && ["ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "BUDGET_EXCEEDED"].includes(e.code)) {
       const target = op.kind === "add" ? op.dishId : op.newDishId;
       const [cart] = await ctx.db.select().from(carts).where(eq(carts.userId, userId));
-      const request = tightenRequest(cart?.requestSafety ?? {}, opts);
+      const request = tightenRequest(cartLimits(cart?.requestSafety ?? {}), opts);
       // Only suggest what would actually go in: the same restaurant as what stays in the cart, at a price the budget still covers.
       const oldId = op.kind === "replace" ? op.oldDishId : null;
       const lines = cart ? await loadLines(ctx.db, cart.id) : [];

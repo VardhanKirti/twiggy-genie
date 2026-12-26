@@ -7,7 +7,7 @@ import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { STAGE_SECONDS } from "../lib/lifecycle.js";
 import { canonicalJson, newId, randomToken, sha256 } from "../lib/ids.js";
-import { cartEta, ensureCart, hardCap, tightenRequest, type CartRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
+import { cartEta, cartLimits, ensureCart, hardCap, tightenRequest, type CartRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
 import { assertShareIncluded, validateGroupCheckout } from "./groups.js";
 import { constraintsFor, lockedProfile, type ProfileRow } from "./profile.js";
 
@@ -37,7 +37,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
     const lines = await loadLines(tx, cart.id);
     if (cart.groupId && cart.restaurantId) await validateGroupCheckout(tx, cart.groupId, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
     else await assertShareIncluded(tx, userId, cart.restaurantId, ctx.now(), lines.map(l => ({ dishId: l.dish.id, quantity: l.quantity })));
-    const safety = tightenRequest(cart.requestSafety, opts);
+    const safety = tightenRequest(cartLimits(cart.requestSafety), opts);
     const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cap ?? undefined });
     const ev = evaluateCart(cons, toPolicyLines(lines));
     if (!ev.ok) throw violationsToError(ev.violations);

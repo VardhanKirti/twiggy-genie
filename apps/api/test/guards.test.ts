@@ -21,6 +21,11 @@ describe("limits independently extracted from user words", () => {
       ["dairy se allergy hai", ["dairy"]], ["मुझे मूंगफली से एलर्जी है", ["peanut"]],
       ["lactose intolerant", ["dairy"]], ["nut free", ["peanut", "tree_nut"]],
     ] as const) expect(statedLimits(text).allergies, text).toEqual(expected);
+    expect(statedLimits("peanut and dairy allergy").allergies).toEqual(["peanut", "dairy"]);
+    expect(statedLimits("peanut, dairy and egg allergy").allergies).toEqual(expect.arrayContaining(["peanut", "dairy", "egg"]));
+    expect(statedLimits("what about allergy").allergies).toEqual([]);
+    expect(statedLimits("what about peanut allergy?").allergies).toEqual(["peanut"]);
+    expect(statedLimits("paneer without onion").ingredients).toEqual(["onion"]);
     expect(statedLimits("no peanuts, no dairy and no gluten").allergies).toEqual(["peanut", "dairy", "gluten"]);
     expect(statedLimits("bina moongphali").allergies).toEqual(["peanut"]);
     expect(statedLimits("allergic to sesame").allergies).toEqual(["sesame"]);

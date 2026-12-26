@@ -1,10 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { rememberRequest } from "../services/cart.js";
+import { rememberRequest, rememberSearch } from "../services/cart.js";
 import { auditEvents } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { OPS, safetyOptions, type Op } from "../ops.js";
+import { statedLimits } from "../lib/request-limits.js";
 import { withSpan } from "../lib/telemetry.js";
 import { WIDGET_HTML, WIDGET_MIME, WIDGET_TOOLS, WIDGET_URI } from "./widget.js";
 
@@ -21,7 +22,7 @@ const ARG_ALIASES: Record<string, string> = {
   qty: "quantity", idempotencyKey: "idempotency_key", acknowledgeHighValue: "acknowledge_high_value", acknowledgeDefaultBudget: "acknowledge_default_budget",
 };
 /** Names that carry a limit or a consent. Dropping one silently would look like it had been honoured. */
-const CONSTRAINT_LIKE = /al+erg|avoid|exclud|without|intoler|restrict|budget|nut|dairy|milk|gluten|egg|soy|wheat|shellfish|sesame|jain|free|^no[_A-Z]|^note|^comment|^instruction|^preference|^safety|^time|^delivery|max|min|diet|veg|price|total|quant|^qty|^ack|acknowledg|confirm|spice|rating|eta/i;
+const CONSTRAINT_LIKE = /al+erg|avoid|exclud|without|intoler|restrict|budget|nut|dairy|milk|lactose|gluten|egg|soy|wheat|shellfish|sesame|jain|free|peanut|cashew|almond|prawn|shrimp|fish|onion|garlic|mustard|cheese|butter|ghee|curd|yogurt|paneer|^no[_A-Z]|^only|^omit|^note|^comment|^instruction|^preference|^safety|^time|^delivery|max|min|diet|veg|price|total|quant|^qty|^ack|acknowledg|confirm|spice|rating|eta/i;
 
 const NUMERIC = new Set(["quantity", "qty", "max_price", "max_price_inr", "max_total_inr", "min_rating", "max_eta_minutes", "min_spice", "max_spice", "limit"]);
 const IDS = new Set(["dish_id", "old_dish_id", "new_dish_id", "restaurant_id"]);
@@ -94,8 +95,13 @@ async function executeInner(ctx: Ctx, op: Op, caller: Caller, args: unknown): Pr
 export async function executeFromAssistant(ctx: Ctx, op: Op, caller: Caller, args: unknown): ReturnType<typeof execute> {
   const r = await execute(ctx, op, caller, args);
   if (r.ok && op.name === "search_restaurants" && caller.channel === "mcp") {
-    const limits = (r.data as { order_limits?: Parameters<typeof safetyOptions>[0] }).order_limits;
-    if (limits && Object.keys(limits).length) await rememberRequest(ctx, caller.userId, safetyOptions(limits));
+    const search = r.data as { eligible_dish_count: number; order_limits?: Parameters<typeof safetyOptions>[0] };
+    const limits = search.order_limits ?? {};
+    // A query about an unverifiable ingredient cannot establish a persistent allergy.
+    const supplied = normalizeArgs(op, args).args;
+    const explicit = statedLimits(String(supplied.query ?? ""));
+    const exclusions = [...new Set([...(Array.isArray(supplied.exclude_allergens) ? supplied.exclude_allergens : []), ...explicit.allergies])];
+    await rememberSearch(ctx, caller.userId, safetyOptions({ ...limits, exclude_allergens: exclusions }), search.eligible_dish_count > 0, explicit.ingredients);
   }
   if (!r.ok && TAKES_LIMITS.has(op.name) && r.error.code !== "VALIDATION_ERROR") {
     const a = safetyOptions(normalizeArgs(op, args).args);

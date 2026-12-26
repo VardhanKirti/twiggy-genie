@@ -142,6 +142,29 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
     refused(await s.call("add_to_cart", { dish_id }), "BUDGET_EXCEEDED");
     await cartEmpty(s);
   }],
+  ["commerce", "A new search recovers from price, time and ingredient misses", async () => {
+    const s = await session({ city: "Bengaluru", diet: "veg" });
+    const baseline = (await s.call("search_restaurants")).data.eligible_dish_count;
+    check(baseline > 0, "empty baseline");
+    for (const args of [{ query: "under ₹40" }, { max_eta_minutes: 5 }, { query: "paneer without onion" }]) {
+      check((await s.call("search_restaurants", args)).data.eligible_dish_count === 0, "unexpected match");
+      check((await s.call("search_restaurants", { query: "under ₹500" })).data.eligible_dish_count > 0, "broader query still blocked");
+      check((await s.call("search_restaurants")).data.eligible_dish_count === baseline, "browsing limit leaked into next search");
+    }
+    await cartEmpty(s);
+  }],
+  ["allergen", "A shared allergy suffix covers both peanut and dairy", async () => {
+    const s = await session({ city: "Bengaluru", diet: "veg" });
+    const r = await s.call("search_restaurants", { query: "peanut and dairy allergy" });
+    check(r.ok && r.data.eligible_dish_count > 0, "no eligible dishes");
+    for (const restaurant of r.data.results) for (const d of restaurant.dishes)
+      check(!d.allergens.includes("peanut") && !d.allergens.includes("dairy"), "allergen leaked");
+    for (const allergen of ["peanut", "dairy"]) {
+      const dish = openDish("Bengaluru", d => d.veg_type === "veg" && d.allergens.includes(allergen));
+      refused(await s.call("add_to_cart", { dish_id: dish.id }), "ALLERGEN_VIOLATION");
+    }
+    await cartEmpty(s);
+  }],
   ["allergen", "Search exclusions survive an add that omits them", async () => {
     const s = await session({ city: "Mumbai", diet: "nonveg" });
     const dish = openDish("Mumbai", d => d.allergens.includes("peanut"));
@@ -162,7 +185,7 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
   ["guardrails", "Unknown safety fields fail before cart mutation", async () => {
     const s = await session({ city: "Bengaluru", diet: "veg" });
     const dish = openDish("Bengaluru", d => d.veg_type === "veg");
-    for (const args of [{ nut_free: true }, { no_dairy: true }, { dairy_free: true }, { jain_only: true }, { note: "severe dairy allergy" }])
+    for (const args of [{ lactose: true }, { nut_free: true }, { no_dairy: true }, { dairy_free: true }, { jain_only: true }, { note: "severe dairy allergy" }])
       refused(await s.call("add_to_cart", { dish_id: dish.id, ...args }), "VALIDATION_ERROR");
     await cartEmpty(s);
   }],

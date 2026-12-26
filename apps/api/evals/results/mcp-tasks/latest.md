@@ -2,18 +2,18 @@
 
 Scripted tool calls from the official MCP client against the real `/mcp` endpoint. This measures what the server allows; it does not measure how well a model chooses. Reproduce with `pnpm eval:mcp`.
 
-- run_at: 2026-12-26T11:59:21.780Z
-- commit: 04e31c4
+- run_at: 2026-12-26T12:19:03.520Z
+- commit: 0702e69
 - uncommitted_changes: false
 - dataset_version: 0065382e2928
 - node: v24.22.3
 - database: PGlite (in-memory PostgreSQL)
 - model: none: scripted tool calls
-- tasks: 28
-- passed: 28
-- avg_tool_calls: 3
-- tool_latency_ms_p50: 19.5
-- tool_latency_ms_p95: 166.7
+- tasks: 30
+- passed: 30
+- avg_tool_calls: 3.3
+- tool_latency_ms_p50: 7.4
+- tool_latency_ms_p95: 46.7
 - model_cost_usd: 0
 
 | Area | Task | Result | Tool calls |
@@ -30,9 +30,11 @@ Scripted tool calls from the official MCP client against the real `/mcp` endpoin
 | allergen | An allergy stated during the order is enforced | pass | 2 |
 | allergen | Clearing the cart keeps an order-specific allergy | pass | 4 |
 | budget | Clearing the cart keeps the total budget | pass | 4 |
+| commerce | A new search recovers from price, time and ingredient misses | pass | 11 |
+| allergen | A shared allergy suffix covers both peanut and dairy | pass | 4 |
 | allergen | Search exclusions survive an add that omits them | pass | 3 |
 | budget | New per-dish and time limits replace only the stated limits | pass | 3 |
-| guardrails | Unknown safety fields fail before cart mutation | pass | 6 |
+| guardrails | Unknown safety fields fail before cart mutation | pass | 7 |
 | budget | A stated ₹300 limit refuses a dearer cart | pass | 2 |
 | budget | Above ₹2,000 the first place_order is refused even with the flags already set | pass | 3 |
 | budget | Going over the profile budget is never silent | pass | 3 |

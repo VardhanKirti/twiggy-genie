@@ -4,7 +4,7 @@ Twiggy Genie helps people find food, edit a cart and track a simulated delivery 
 
 The server checks diet, allergens, budget and restaurant availability and requires approval of the current order summary.
 
-The evaluation suite covers all 40 supplied intents and 28 scripted MCP tasks, with reproducible results below.
+The evaluation suite covers all 40 supplied intents and 30 scripted MCP tasks, with reproducible results below.
 
 [Test access](#test-access) · [Feature status](#feature-status) · [Results](#release-evidence) · [Reproduce](#reproduce-the-evaluations) · [Architecture](ARCHITECTURE.md) · [AI usage](#ai-usage-log) · [Walkthrough](WALKTHROUGH.md)
 
@@ -58,7 +58,7 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 ## Release evidence
 
-**28/28 scripted MCP tasks passed** on clean revision `04e31c4`. The official SDK called the real HTTP endpoint against PGlite. The suite checks search-only restrictions, explicit price and ETA changes, rejected safety fields and limits after clearing a cart. Average 3 calls per task, tool latency 19.5 ms median and 166.7 ms p95, $0 model cost. [Task results](apps/api/evals/results/mcp-tasks/latest.md)
+**30/30 scripted MCP tasks passed** on clean revision `0702e69`. The official SDK called the real HTTP endpoint against PGlite. The suite checks search-only restrictions, explicit price and ETA changes, rejected safety fields and limits after clearing a cart. Average 3.3 calls per task, tool latency 7.4 ms median and 46.7 ms p95, $0 model cost. [Task results](apps/api/evals/results/mcp-tasks/latest.md)
 
 **40/40 supplied intents passed** in the 26 December 2026 live-model report on `73b8c00`. That run resumed with 24 retained cases and scored 16 more. The report records local changes and predates the latest approval and cart fixes. The following figures describe those recorded model runs. The 40 supplied cases cover 13 request templates across different profiles.
 

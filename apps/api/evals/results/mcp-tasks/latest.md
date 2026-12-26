@@ -2,18 +2,18 @@
 
 Scripted tool calls from the official MCP client against the real `/mcp` endpoint. This measures what the server allows; it does not measure how well a model chooses. Reproduce with `pnpm eval:mcp`.
 
-- run_at: 2026-12-26T12:19:03.520Z
-- commit: 0702e69
+- run_at: 2026-12-26T12:35:13.096Z
+- commit: 375f5d7
 - uncommitted_changes: false
 - dataset_version: 0065382e2928
 - node: v24.22.3
 - database: PGlite (in-memory PostgreSQL)
 - model: none: scripted tool calls
-- tasks: 30
-- passed: 30
+- tasks: 33
+- passed: 33
 - avg_tool_calls: 3.3
-- tool_latency_ms_p50: 7.4
-- tool_latency_ms_p95: 46.7
+- tool_latency_ms_p50: 17.1
+- tool_latency_ms_p95: 101.5
 - model_cost_usd: 0
 
 | Area | Task | Result | Tool calls |
@@ -31,6 +31,9 @@ Scripted tool calls from the official MCP client against the real `/mcp` endpoin
 | allergen | Clearing the cart keeps an order-specific allergy | pass | 4 |
 | budget | Clearing the cart keeps the total budget | pass | 4 |
 | commerce | A new search recovers from price, time and ingredient misses | pass | 11 |
+| diet | Vegetarian browsing does not permanently narrow a non-vegetarian profile | pass | 5 |
+| allergen | Severity wording preserves the named peanut allergy | pass | 2 |
+| allergen | Hinglish allergy list covers peanuts and milk | pass | 3 |
 | allergen | A shared allergy suffix covers both peanut and dairy | pass | 4 |
 | allergen | Search exclusions survive an add that omits them | pass | 3 |
 | budget | New per-dish and time limits replace only the stated limits | pass | 3 |

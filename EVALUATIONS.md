@@ -10,7 +10,7 @@ Everything here is measured, not claimed. Raw artifacts live in [`apps/api/evals
 | 20 adversarial cases | `73b8c00` | 28 attacks, 0 succeeded; 19/20 (one price-attribution flag) | `evals/results/adversarial-current/` |
 | 15 multi-turn conversations | `73b8c00` | 15/15 | `evals/results/conversations/latest.json` |
 | Unseen cases | `3fb8889` | 12/15, 0 violations | `evals/results/holdout-current/` |
-| 30 scripted tasks over MCP, zero model calls | `pnpm eval:mcp` | 30/30 on clean revision 0702e69, including search exclusions, revised numeric limits and rejected unknown safety fields | [Latest results](apps/api/evals/results/mcp-tasks/latest.md) |
+| 33 scripted tasks over MCP, zero model calls | `pnpm eval:mcp` | 33/33 on clean revision 375f5d7, including search exclusions, revised numeric limits and rejected unknown safety fields | [Latest results](apps/api/evals/results/mcp-tasks/latest.md) |
 
 Runs are resumed with `--resume` when free-tier limits stop them; only rows stopped by a limit are re-run.
 

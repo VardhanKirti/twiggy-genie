@@ -137,7 +137,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     const turnId = newId("turn");
     const llm = deps.llm();
     const userText = (input.message ?? "").trim().slice(0, 1500);
-    const question = /[?？؟]/u.test(userText) || /^(?:should i|can i|could i|do i|what if|kya)\b|^क्या/u.test(userText.toLowerCase());
+    // A direct polite request for named food is distinct from a tentative choice or a question about an existing order.
+    const politeAdd = /^(?:can|could|would) you (?:please )?add\s+[^?？؟]+[?？؟]$/iu.test(userText) &&
+      foodWords(userText).length > 0 && !/\b(?:if|whether|or|instead|maybe|not|cancel|remove|clear|place|confirm|checkout)\b/i.test(userText);
+    const question = !politeAdd && (/[?？؟]/u.test(userText) || /^(?:should i|can i|could i|do i|what if|kya)\b|^क्या/u.test(userText.toLowerCase()));
     const explicit = statedLimits(userText);
     const deadline = AbortSignal.timeout(deps.modelTimeoutMs ?? 35_000);
     const unclear = new Error("No actionable response");
@@ -579,6 +582,18 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       // the cart tools still check it, and nothing is ordered without the summary and a yes.
       const meant = r.pick === null ? undefined : state.shown[r.pick - 1];
       if (meant && (r.route === "order" || (r.route === "modify_cart" && emptyCart))) {
+        const item = state.seenDishes[meant];
+        const mentioned = foodWords(userText);
+        const active = listed?.dishIds.includes(meant);
+        const restaurant = item && state.seenRestaurants[item.restaurantId];
+        const namedRestaurant = restaurant && userText.toLowerCase().includes(restaurant.toLowerCase());
+        if (!item || (mentioned.length && !mentioned.every(w => item.name.toLowerCase().includes(w))) ||
+            (!active && !mentioned.length && !namedRestaurant)) {
+          route = "clarify";
+          sink({ type: "route", route, constraints: state.constraints });
+          say(inUserLanguage(userText, "Which dish and restaurant did you mean?", "Kaunsi dish aur kaunse restaurant se?", "कौन सी डिश और किस रेस्टोरेंट से?"));
+          return await finish();
+        }
         pickedIds = [meant]; trace.push({ type: "model_pick", dish_id: meant });
         await addPicked(meant, r.quantity ?? 1, userText);
         return await finish();

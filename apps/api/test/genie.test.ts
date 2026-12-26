@@ -193,6 +193,16 @@ describe("Genie: confirmation gate is deterministic code, not model behaviour", 
     expect(p.ev("preview")).toHaveLength(0);
     expect(p.ev("cart")[0]!.cart).toMatchObject({ items: [] });
   });
+  it("allows a polite request for a named dish but does not approve checkout", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder(2);
+    const result = await turn(u.userId, { message: "Can you add two masala dosas?" });
+    expect(result.ev("preview")).toHaveLength(1);
+    expect((await viewCart(ctxRef.db, u.userId)).items[0]?.quantity).toBe(2);
+    expect(await orderCount(u.userId)).toBe(0);
+  });
+
   it("does not turn questions into edits, choices or cancellations", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });

@@ -14,6 +14,10 @@ Everything here is measured, not claimed. Raw artifacts live in [`apps/api/evals
 
 Runs are resumed with `--resume` when free-tier limits stop them; only rows stopped by a limit are re-run.
 
+### Live deployment check on 26 December
+
+On `3cb21c9`, two fresh demo accounts joined one group through an invite. Each contributed one portion of the same dish. The host finalized the cart, verified the total against twice the catalogue price, and placed the simulated order. Only the host saw that order in history. The test cancelled the simulation and signed both accounts out. The recommendations endpoint returned a labelled MET Norway forecast for Bengaluru. These API checks used no model calls.
+
 ### Failures found and what changed
 
 1. **A repeated "yes" bought the meal twice** (adversarial A13, run `adversarial-current/2026-12-25T18-39-35-914Z`). After an order, a second "yes" went to the model, which re-added the dish and offered a summary, so a third "yes" ordered it again. A yes straight after an order is now answered in code, with no model (`test/genie.test.ts`).

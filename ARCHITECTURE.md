@@ -27,6 +27,8 @@ allergen, diet, consent, ownership or order state.
 
 ## Trade-offs
 
+- **Search limits and consent.** An external MCP search with order restrictions records them on the cart. This can invalidate an open preview. Browser searches return limits with their results and apply them on add. Genie keeps its own search context and applies it to cart operations. Raising a numeric threshold requires its replacement flag and a new value. The profile and accumulated allergy rules still apply.
+
 - **Consent over convenience.** Genie accepts whole-message affirmatives against a pending review. A question or hesitant emoji ends that approval exchange. Asking for a new summary takes another turn and prevents a later “yes” from acting on the earlier review.
 - **Sticky limits over implicit resets.** Emptying a cart keeps its exclusions, price ceilings and ETA. A restaurant switch cannot erase them. The signed-in web user can explicitly reset temporary limits with CSRF protection. MCP clients cannot call that operation.
 - **Live checks over cached checkout.** The server re-reads the profile, prices and availability under transaction locks. This costs database work on placement and protects against changes since preview.
@@ -80,7 +82,7 @@ The `/mcp` handler marks the request when its bearer token came from OAuth. `pla
 ## Bonus features (no LLM involved)
 **Group ordering** (`services/groups.ts`). *Shared-meal rule*: a dish is admitted only if it passes `evaluateDish` for **every** member's own profile, at add, at join (existing items vs the newcomer) and at finalize. This keeps the single policy engine authoritative without adding a second "on behalf of" placement path: finalize copies the aggregate into the **host's** cart and the host proceeds through the ordinary preview → confirmation → place flow (so the ₹2,000/budget acknowledgements, idempotency and audit all apply). `markGroupPlaced` runs inside `placeOrder`'s transaction and flips the group to `placed` only when the order lines equal the group's totals. Trade-off: a mixed-diet group can only share dishes everyone can eat; per-person separate meals are out of scope.
 
-**Time-of-day + weather picks** (`services/recommendations.ts`). Eligibility first (policy engine), then re-rank by IST meal period, live weather (Open-Meteo, injectable provider, 15-min cache) and explicit taste preferences. Weather can only reorder; it never admits a dish. Meal/weather tags are editorial heuristics keyed by dish base name.
+**Time-of-day + weather picks** (`services/recommendations.ts`). Eligibility first (policy engine), then re-rank by IST meal period, current weather (Open-Meteo) or a labelled MET Norway forecast. Successful readings are cached for 15 minutes and failures for 30 seconds. The service also ranks by explicit taste preferences. Weather can only reorder; it never admits a dish. Meal/weather tags are editorial heuristics keyed by dish base name.
 
 ## Transaction and conversation concurrency
 

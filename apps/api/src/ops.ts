@@ -81,7 +81,7 @@ const defs = [
     input: {
       ...numericReplacements, max_total_inr: z.number().positive().multipleOf(0.01).optional(),
       request_text: z.string().max(1500).optional(), query: z.string().max(100).optional(), cuisine: z.string().max(40).optional(), restaurant_id: z.string().regex(/^R\d{3}$/).optional(),
-      max_price: z.number().positive().optional().describe("Max price per dish in ₹"), max_price_inr: z.number().positive().optional(),
+      max_price: z.number().positive().multipleOf(0.01).optional().describe("Max price per dish in ₹"), max_price_inr: safetyInputs.max_price_inr,
       replace_max_total: z.boolean().optional().describe("Search with a newly stated total budget. Supply max_total_inr."),
       min_rating: z.number().min(0).max(5).optional(), max_eta_minutes: z.number().positive().optional(),
       min_spice: z.number().int().min(0).max(5).optional(), max_spice: z.number().int().min(0).max(5).optional(),

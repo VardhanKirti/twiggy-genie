@@ -187,6 +187,8 @@ describe("MCP argument handling", () => {
 describe("a refused call keeps its limits", () => {
   it("remembers search-only limits and permits explicit changes to price and time only", async () => {
     const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
+    const fraction = await call(c, "search_restaurants", { max_price: 199.999 });
+    expect(fraction.isError).toBe(true);
     const initial = await call(c, "search_restaurants", { query: "no peanuts", max_price: 50, max_eta_minutes: 10 });
     expect(initial.structuredContent!.results).toEqual([]);
     expect((await call(c, "add_to_cart", { dish_id: "D0001" })).isError).toBe(true);

@@ -9,6 +9,29 @@ export interface DbHandle { withConversationLock?: (id: string, fn: () => Promis
 
 const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 
+/** Which server a connection string points at. Host and port only: the user name and password are never read out. */
+export function databaseTarget(url: string): string {
+  try { const u = new URL(url); return `${u.hostname}:${u.port || 5432}`; }
+  catch { return "unreadable connection string"; }
+}
+
+/**
+ * A new or sleeping database can miss the first attempt, so startup tries three times. Each failure names the server it
+ * tried, which is what tells a wrong setting apart from a slow database.
+ */
+export async function firstConnection(url: string, probe: () => Promise<unknown>, attempts = 3, pauseMs = 3000): Promise<void> {
+  const target = databaseTarget(url);
+  console.log(JSON.stringify({ level: "info", msg: "database_connecting", target }));
+  for (let attempt = 1; ; attempt++) {
+    try { await probe(); return; }
+    catch (e) {
+      console.error(JSON.stringify({ level: "warn", msg: "database_unreachable", target, attempt, code: (e as { code?: string }).code, error: String((e as Error).message).replace(/postgres(ql)?:\/\/\S+/g, "[connection string]").slice(0, 200) }));
+      if (attempt >= attempts) throw e;
+      await new Promise((done) => setTimeout(done, pauseMs));
+    }
+  }
+}
+
 /**
  * url set  → real PostgreSQL (Neon/Supabase/CI service container).
  * no url   → PGlite (real Postgres compiled to WASM): in-memory when dataDir is undefined, else on disk.
@@ -27,6 +50,7 @@ export async function createDb(opts: { url?: string | undefined; dataDir?: strin
     const pool = new pg.Pool({ ...poolOpts, max: 10 });
     pool.on("error", onPoolError("main"));
     const db = drizzle(pool, { schema });
+    await firstConnection(opts.url, () => pool.query("select 1"));
     await migrate(db, { migrationsFolder });
     // Separate connections keep long chat turns from exhausting the commerce pool.
     const locks = new pg.Pool({ ...poolOpts, max: 4, connectionTimeoutMillis: 5000 });

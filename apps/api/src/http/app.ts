@@ -202,8 +202,9 @@ export async function buildApp(o: AppOptions) {
   });
   /** Anonymous-friendly session probe: always 200, so a logged-out page load doesn't log a console error. */
   app.get("/api/auth/session", async (req) => {
-    try { const uid = await authenticate(req, { allowCookie: true }); const [u] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, uid));
-      return { user_id: uid, name: u?.name ?? null, profile: publicProfile(await getProfile(ctx.db, uid)) }; }
+    try { const uid = await authenticate(req, { allowCookie: true });
+      const [[u], profile] = await Promise.all([ctx.db.select({ name: users.name }).from(users).where(eq(users.id, uid)), getProfile(ctx.db, uid)]);
+      return { user_id: uid, name: u?.name ?? null, profile: publicProfile(profile) }; }
     catch (e) { if (e instanceof AppError && e.code === "UNAUTHENTICATED") return { user_id: null, profile: null }; throw e; }
   });
   app.get("/api/profile", async (req) => publicProfile(await getProfile(ctx.db, await authenticate(req, { allowCookie: true }))));

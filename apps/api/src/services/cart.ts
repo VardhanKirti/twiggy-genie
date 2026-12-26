@@ -29,22 +29,23 @@ export function violationsToError(vs: Violation[]): AppError {
 }
 
 export async function ensureCart(tx: Tx, userId: string): Promise<typeof carts.$inferSelect> {
+  // Almost every call finds the cart, so it is locked in one trip; only a first visit pays for creating it.
+  const locked = () => tx.select().from(carts).where(eq(carts.userId, userId)).for("update");
+  const [existing] = await locked();
+  if (existing) return existing;
   await tx.insert(carts).values({ id: newId("cart"), userId }).onConflictDoNothing({ target: carts.userId });
-  const [c] = await tx.select().from(carts).where(eq(carts.userId, userId)).for("update");
+  const [c] = await locked();
   return c!;
 }
 
 export interface LoadedLine { dish: DishRow; restaurant: RestaurantRow; quantity: number }
 
 export async function loadLines(tx: Tx | Db, cartId: string): Promise<LoadedLine[]> {
-  const items = await tx.select().from(cartItems).where(eq(cartItems.cartId, cartId));
-  if (!items.length) return [];
-  const ds = await tx.select().from(dishes).where(inArray(dishes.id, items.map((i) => i.dishId)));
-  const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
-  const rMap = new Map(rs.map((r) => [r.id, r]));
-  const dMap = new Map(ds.map((d) => [d.id, d]));
-  return items.map((i) => ({ dish: dMap.get(i.dishId)!, restaurant: rMap.get(dMap.get(i.dishId)!.restaurantId)!, quantity: i.quantity }))
-    .sort((a, b) => a.dish.id.localeCompare(b.dish.id));
+  // One trip for lines, dishes and restaurants: each extra trip to a distant database is visible to the person waiting.
+  const rows = await tx.select({ dish: dishes, restaurant: restaurants, quantity: cartItems.quantity }).from(cartItems)
+    .innerJoin(dishes, eq(dishes.id, cartItems.dishId)).innerJoin(restaurants, eq(restaurants.id, dishes.restaurantId))
+    .where(eq(cartItems.cartId, cartId));
+  return rows.sort((a, b) => a.dish.id.localeCompare(b.dish.id));
 }
 
 export const toPolicyLines = (ls: LoadedLine[]): CartLineInput[] =>
@@ -60,8 +61,9 @@ export function cartEta(lines: LoadedLine[], profile: { lat: number; lng: number
 }
 
 export async function viewCart(db: Db | Tx, userId: string) {
-  const profile = await getProfile(db as Db, userId);
-  const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+  const readProfile = () => getProfile(db as Db, userId), readCart = () => db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+  // Together when each can have its own connection; a transaction has only one, so there they take turns.
+  const [profile, [cart]] = "rollback" in db ? [await readProfile(), await readCart()] : await Promise.all([readProfile(), readCart()]);
   const lines = cart ? await loadLines(db, cart.id) : [];
   const safety = cartLimits(cart?.requestSafety ?? {});
   const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cart?.maxTotalPaise ?? undefined });

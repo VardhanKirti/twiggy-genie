@@ -330,7 +330,9 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
           "मेन्यू में इस सामग्री की जानकारी नहीं है। मैंने कुछ नहीं जोड़ा है। आप और क्या चाहेंगे?"));
         return await finish();
       }
-      if (state.browsingDiet && !explicit.diet && foodWords(userText).length && !state.pending) {
+      // A diet said while looking is dropped only when food it excludes is asked for; "paneer" after "jain food" stays jain.
+      const excluded = state.constraints.diet === "eggetarian" ? /^(?:chicken|mutton|fish|prawn|crab)$/ : /^(?:chicken|mutton|fish|prawn|crab|egg)$/;
+      if (state.browsingDiet && !explicit.diet && !state.pending && (foodWords(userText).some((w) => excluded.test(w)) || /non[ -]?veg/i.test(userText))) {
         delete state.constraints.diet;
         state.browsingDiet = false;
       }

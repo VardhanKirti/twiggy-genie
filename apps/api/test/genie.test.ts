@@ -12,6 +12,7 @@ import { getProfile, updateProfile } from "../src/services/profile.js";
 import { updatePreferences } from "../src/services/preferences.js";
 import { parseUsual } from "../src/agent/usual.js";
 import { evalUser, findDish, harness } from "./helpers.js";
+import { statedLimits } from "../src/lib/request-limits.js";
 
 /** Scripted LLM: every call is answered by the test, so behaviour is deterministic and key-free. */
 class ScriptedLlm implements LlmClient {
@@ -877,5 +878,33 @@ describe("Genie: a spoken Hindi chat that went wrong on the live site", () => {
     const t = await turn(u.userId, { message: "थक गया हूं और आई वांट टू ईट समथिंग प्रोटीन" });
     expect(t.text).toMatch(/[\u0900-\u097f]/);
     expect(t.text).not.toContain("cuisine");
+  });
+});
+
+describe("allergy wording and a diet said in chat", () => {
+  it("reads an allergy only where a food is named", () => {
+    for (const t of ["which dishes are allergy free", "do you list allergy info", "anything for seasonal allergies", "paneer, no other allergies", "I'm not allergic to anything"])
+      expect(statedLimits(t).allergies, t).toEqual([]);
+    expect(statedLimits("mujhe doodh ki allergy hai").allergies).toEqual(["dairy"]);
+    expect(statedLimits("mujhe peanut se bahut allergy hai").allergies).toEqual(["peanut"]);
+    expect(statedLimits("मुझे मूंगफली की एलर्जी है").allergies).toEqual(["peanut"]);
+    expect(statedLimits("I have a sesame allergy").allergies).toEqual(["sesame"]);
+  });
+
+  it("keeps jain for paneer, and drops it only for food jain excludes", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Bengaluru", budget: 5000 });
+    const ask = (query: string) => ({ constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query } });
+    const offered = async (ids: string[]) => ctxRef.db.select().from(dishes).where(inArray(dishes.id, ids));
+    llm.router = () => route("browse", ask("paneer"));
+    llm.steps = [() => ({ toolCalls: [call("submit_shortlist", { picks: [], message_to_user: "ok" })] })];
+    const first = await turn(u.userId, { message: "we only eat jain food, show me options" });
+    fresh(); llm.router = () => route("order", ask("paneer"));
+    const paneer = await turn(u.userId, { conversationId: first.conv, message: "paneer order karo" });
+    const jain = await offered(paneer.ev("choices")[0]!.dish_ids);
+    expect(jain.every((d) => d.jainFriendly && d.vegType === "veg")).toBe(true);
+    fresh(); llm.router = () => route("order", ask("chicken"));
+    const chicken = await turn(u.userId, { conversationId: first.conv, message: "chicken order karo" });
+    expect((chicken.ev("route")[0] as { constraints: { diet?: string } }).constraints.diet).toBeUndefined();
   });
 });

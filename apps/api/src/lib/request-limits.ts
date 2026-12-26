@@ -1,5 +1,8 @@
 import { normalizeAllergens } from "@twiggy/core";
 
+/** Foods people are allergic to that the dataset does not label. */
+const UNLABELLED_FOODS = /^(?:sesame|til|mustard|fish|avocado|coconut|mango|kiwi|banana|strawberry|pineapple|citrus|tomato|potato|brinjal|mushroom|corn|maize|celery|lupin|sulphites?|sulfites?|chickpeas?|lentils?|garlic|onion|chocolate|honey)$/;
+
 /** Read explicit limits independently of the router. Durations, quantities and per-dish prices are separate. */
 export function statedLimits(text: string) {
   const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1");
@@ -14,7 +17,8 @@ export function statedLimits(text: string) {
   const price = caps.length ? Math.min(...caps) : undefined;
   const allergies = new Set<string>();
   const ingredients = new Set<string>();
-  const mentions = /(?:^|[\s,])([\p{L}\p{M}_-]+(?:\s+nuts?)?)\s*(?:-\s*|\s+)(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|free|se allergy|से एलर्जी)(?=$|[^\p{L}\p{M}])/gu;
+  // "doodh ki allergy", "peanut se bahut allergy", "मूंगफली की एलर्जी": the little words in between are not the allergen.
+  const mentions = /(?:^|[\s,])([\p{L}\p{M}_-]+(?:\s+nuts?)?)(?:\s+(?:ki|ka|ke|se|की|का|के|से))?(?:\s+(?:bahut|zyada|बहुत|ज़्यादा))?\s*(?:-\s*|\s+)(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|free|एलर्जी)(?=$|[^\p{L}\p{M}])/gu;
   for (const m of words.matchAll(mentions)) {
     const term = m[1]!;
     // The allergy suffix applies to the whole coordinated list, not just its last noun.
@@ -27,13 +31,11 @@ export function statedLimits(text: string) {
       known.forEach(a => allergies.add(a));
       prefix = prefix.slice(0, previous.index).trimEnd();
     }
-    // In "serious allergy to peanuts", the target follows "to". The adjective is never an allergen.
-    if (/^\s+to\b/u.test(words.slice(m.index! + m[0].length))) continue;
-    // A question about allergies in general is not a new dietary restriction.
-    if (/^(?:no|known|have|an|a|any|my|food|the|i|am|is|with|without|severe|serious|mild|allergy|about|what|which|how|where|why|your|this|that|of|for|on|regarding|check|avoid|and|or|allergies|has|had|from|its|their|there|our|one|does|cause|causes|against|possible|risk|some|can|do|tell|me|allergen|allergic|safety|it|you|more|details)$/i.test(term)) continue;
+    // Only a food can be an allergy. "allergy info", "allergy free" or "seasonal allergies" must not empty the menu;
+    // a real food the catalogue does not label still does, so it is never silently ignored.
     const known = normalizeAllergens([term]).canonical;
     if (known.length) known.forEach(a => allergies.add(a));
-    else if (!/\bfree\b/.test(m[0])) allergies.add(term);
+    else if (UNLABELLED_FOODS.test(term) && !/\bfree\b/.test(m[0])) allergies.add(term);
   }
   const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|aur|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
   const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
@@ -46,6 +48,7 @@ export function statedLimits(text: string) {
       continue;
     }
     const first = phrase.replace(/^(?:any|severe) /, "").split(" ")[0]!;
+    if (/^(?:anything|nothing|any|something|food|foods|the|a|an|my|that|this|it|these|those)$/.test(first)) continue;
     const known = normalizeAllergens([first]).canonical;
     if (known.length) known.forEach(a => allergies.add(a));
     else if (/^(?:onion|garlic)$/.test(first) && !m[1]!.startsWith("allerg")) ingredients.add(first);

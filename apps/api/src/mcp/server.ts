@@ -97,7 +97,7 @@ export async function executeFromAssistant(ctx: Ctx, op: Op, caller: Caller, arg
   const r = await execute(ctx, op, caller, args);
   if (!r.ok && TAKES_LIMITS.has(op.name) && r.error.code !== "VALIDATION_ERROR") {
     const a = safetyOptions(normalizeArgs(op, args).args);
-    if (a.maxTotalPaise !== undefined || a.diet || a.extraAllergens?.length || a.maxEtaMinutes !== undefined)
+    if (a.maxTotalPaise !== undefined || a.maxPricePaise !== undefined || a.diet || a.extraAllergens?.length || a.maxEtaMinutes !== undefined)
       await rememberRequest(ctx, caller.userId, a);
   }
   return r;

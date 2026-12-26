@@ -21,6 +21,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Lint application sources
         run: pnpm lint
+      - name: Check published evaluation reports in the API image
+        run: |
+          docker build -f apps/api/Dockerfile -t twiggy-api-check .
+          docker run --rm --entrypoint node twiggy-api-check -e "const dir = './evals/results/'; for (const run of ['latest','baseline-run1-rescored','adversarial-current/latest','holdout-current/latest']) require(dir+run+'.json');"
       - name: Typecheck (api, core, web)
         run: pnpm -r typecheck
       - name: Unit + integration + adversarial tests (PGlite)

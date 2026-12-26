@@ -80,6 +80,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
     request_budget_inr: cart?.maxTotalPaise ? cart.maxTotalPaise / 100 : null,
     // Limits stated for this order (by an assistant or Genie), so the person can see them and clear them.
     request_limits: {
+      max_price_inr: cart?.requestSafety.maxPricePaise == null ? null : cart.requestSafety.maxPricePaise / 100,
       max_eta_minutes: cart?.requestSafety.maxEtaMinutes ?? null,
       diet: cart?.requestSafety.diet && stricterDiet(profile.diet as Diet, cart.requestSafety.diet) !== profile.diet ? cart.requestSafety.diet : null,
       exclude_allergens: [...(cart?.requestSafety.extraAllergens ?? [])],
@@ -105,6 +106,7 @@ export async function rememberRequest(ctx: Ctx, userId: string, opts: CartReques
 /** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
 export function tightenRequest(previous: RequestConstraints, next: RequestConstraints): RequestConstraints {
   return {
+    maxPricePaise: next.maxPricePaise === undefined ? previous.maxPricePaise : Math.min(previous.maxPricePaise ?? Infinity, next.maxPricePaise),
     maxEtaMinutes: next.maxEtaMinutes === undefined ? previous.maxEtaMinutes : Math.min(previous.maxEtaMinutes ?? Infinity, next.maxEtaMinutes),
     diet: stricterDiet(previous.diet ?? "nonveg", next.diet ?? "nonveg"),
     extraAllergens: [...new Set([...(previous.extraAllergens ?? []), ...(next.extraAllergens ?? [])])],

@@ -17,6 +17,10 @@ describe("limits independently extracted from user words", () => {
     expect(statedLimits("no peanuts, no dairy and no gluten").allergies).toEqual(["peanut", "dairy", "gluten"]);
     expect(statedLimits("bina moongphali").allergies).toEqual(["peanut"]);
     expect(statedLimits("allergic to sesame").allergies).toEqual(["sesame"]);
+    expect(statedLimits("no peanuts and tree nuts").allergies).toEqual(["peanut", "tree_nut"]);
+    expect(statedLimits("allergic to milk, soy and eggs").allergies).toEqual(["dairy", "soy", "egg"]);
+    expect(statedLimits("non-veg lunch").diet).toBeUndefined();
+    expect(statedLimits("vegetarian, no nuts").diet).toBe("veg");
   });
 });
 import { mergeConstraints, newState, type GenieState } from "../src/agent/state.js";

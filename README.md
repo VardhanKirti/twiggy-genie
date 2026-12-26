@@ -43,6 +43,8 @@ The one attack case that did not pass is a checker flag: the reply quoted the re
 
 ### Judge-style tasks over MCP (no model needed)
 
+The [live evaluation dashboard](https://twiggy-genie-indol-three.vercel.app/dev/evals) includes the supplied, adversarial, holdout and re-scored baseline reports. Each view displays its own run ID, revision, failures and metrics. The API image checks all four artifacts at build time.
+
 ```bash
 pnpm eval:mcp
 ```
@@ -89,7 +91,7 @@ curl -s -X POST http://localhost:3001/api/eval/token -H 'content-type: applicati
 Endpoint `POST /mcp` (stateless Streamable HTTP, `Authorization: Bearer <token>` required; GET/DELETE → 405).
 Mandatory tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order`. Extras: `update_cart_item, remove_from_cart, replace_cart_item, switch_restaurant, clear_cart, list_orders, get_profile`.
 
-Pass `max_eta_minutes` with cart mutations and preview when the user gives a delivery deadline. The server checks the whole cart, including kitchen overhead, and returns `ETA_EXCEEDED` if it cannot meet that limit. Search and menus also honor remembered exclusions and limits. To switch restaurants after explicit consent, pass the cart's current `version` as `expected_version` to `switch_restaurant` along with `dish_id` and `quantity`. A stale version or rejected dish leaves the original items intact.
+Pass `max_price_inr` for an individual dish ceiling and `max_total_inr` for the whole order. Both apply to cart changes and checkout. Pass `max_eta_minutes` with cart mutations and preview when the user gives a delivery deadline. The server checks the whole cart, including kitchen overhead, and returns `ETA_EXCEEDED` if it cannot meet that limit. Search and menus also honor remembered exclusions and limits. To switch restaurants after explicit consent, pass the cart's current `version` as `expected_version` to `switch_restaurant` along with `dish_id` and `quantity`. A stale version or rejected dish leaves the original items intact.
 ```bash
 npx @modelcontextprotocol/inspector --cli http://localhost:3001/mcp --transport http \
   --header "Authorization: Bearer $TOKEN" --method tools/call --tool-name get_menu --tool-arg restaurant_id=R001

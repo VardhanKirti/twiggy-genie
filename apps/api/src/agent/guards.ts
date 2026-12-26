@@ -14,8 +14,10 @@ export function statedLimits(text: string) {
   const perDish = /\b(?:per (?:dish|item|plate|person)|each|a piece)\b/.test(words);
   const price = caps.length ? Math.min(...caps) : undefined;
   const allergies = new Set<string>();
-  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|no|without|avoid|exclude|bina)\b)[\p{L}\p{M}_-]+){0,3})/gu;
-  for (const m of words.matchAll(exclusions)) {
+  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
+  const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
+    prefix + " " + list.replace(/(?:,|\band\b|&)\s*(?=(?:tree nuts?|peanuts?|nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp|sesame|mustard|fish|cashews?|almonds?|groundnuts?)\b)/gu, ` ${prefix} `));
+  for (const m of joined.matchAll(exclusions)) {
     const phrase = m[2]!.split(/\s+(?:in|on|for|please|and|but|with|under|below|within|no|without|avoid|exclude)\b/)[0]!;
     const normalized = normalizeAllergens([phrase]);
     if (normalized.canonical.length) {
@@ -27,7 +29,8 @@ export function statedLimits(text: string) {
     if (known.length) known.forEach(a => allergies.add(a));
     else if (/^(?:sesame|mustard|fish|til)$/.test(first) || m[1]!.startsWith("allerg")) allergies.add(first);
   }
-  return { price, perDish, allergies: [...allergies] };
+  const diet: "jain" | "veg" | undefined = /\bjain\b/.test(words) ? "jain" : /\b(?:veg|vegetarian|shakahari)\b/.test(words.replace(/\bnon[ -]?veg(?:etarian)?\b/g, "")) ? "veg" : undefined;
+  return { price, perDish, allergies: [...allergies], diet };
 }
 
 /** A narrow, fully parsed request delegates the dish choice to Genie. Anything left over goes to the router. */
@@ -35,10 +38,9 @@ export function delegatedMeal(text: string) {
   const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1").replace(/[.,!?]/g, " ").replace(/\s+/g, " ").trim();
   if (/\d\.\d/.test(text)) return null;
   if (!/\b(?:order|get me|mangao|mangwao|order kar do)\b/.test(words) || !/\b(?:something|anything|kuch)\b/.test(words)) return null;
-  const { price, allergies, perDish } = statedLimits(words);
+  const { price, allergies, perDish, diet } = statedLimits(words);
   const time = words.match(/\b(\d{1,3})\s*(?:min(?:ute)?s?)\b/);
   const spicy = /\b(?:spicy|teekha|tikha)\b/.test(words);
-  const diet = /\bjain\b/.test(words) ? "jain" : /\b(?:veg|vegetarian|shakahari)\b/.test(words) ? "veg" : undefined;
   const numbers = words.match(/\d+/g) ?? [];
   if (numbers.length !== (time ? 2 : 1) || perDish || !price || !Number.isSafeInteger(price) || (!time && !spicy && !diet && !allergies.length)) return null;
   const remaining = words
@@ -50,7 +52,7 @@ export function delegatedMeal(text: string) {
   return {
     maxTotalInr: price, extraAllergens: allergies,
     ...(time ? { maxEtaMinutes: Number(time[1]) } : {}),
-    ...(diet ? { diet: diet as "veg" | "jain" } : {}),
+    ...(diet ? { diet } : {}),
     ...(spicy ? { minSpice: 3 } : {}),
   };
 }

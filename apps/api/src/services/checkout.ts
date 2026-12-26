@@ -22,6 +22,7 @@ function snapshotHash(userId: string, cartId: string, version: number, lines: Lo
   return sha256(canonicalJson({
     userId, cartId, version, groupId, requestDiet: request.diet, requestAllergens: [...(request.extraAllergens ?? [])].sort(),
     maxEtaMinutes: request.maxEtaMinutes,
+    maxPricePaise: request.maxPricePaise,
     items: lines.map((l) => ({ d: l.dish.id, q: l.quantity, p: l.dish.pricePaise, open: l.restaurant.isOpen })),
     address: { line: p.addressLine, city: p.city, lat: p.lat, lng: p.lng },
     safety: { diet: p.diet, allergens: [...p.allergens].sort(), budget: p.defaultBudgetPaise, cap },
@@ -83,6 +84,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
       restaurant_open: { pass: true },
       price_verified: { pass: true, source: "live catalogue" },
       budget: {
+        ...(cons.maxPricePaise === undefined ? {} : { per_dish_cap_inr: cons.maxPricePaise / 100 }),
         request_cap_inr: result.cap ? result.cap / 100 : null,
         default_budget_inr: profile.defaultBudgetPaise ? profile.defaultBudgetPaise / 100 : null,
         pass: true, default_budget_exceeded: ev.requiredAcks.includes("default_budget"),

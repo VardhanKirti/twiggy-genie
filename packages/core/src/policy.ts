@@ -30,6 +30,7 @@ export interface ProfileConstraints {
 }
 /** Per-request constraints. May only TIGHTEN the profile. */
 export interface RequestConstraints {
+  maxPricePaise?: number | undefined;
   maxEtaMinutes?: number | undefined;
   diet?: Diet | undefined;
   extraAllergens?: readonly string[] | undefined;
@@ -38,6 +39,7 @@ export interface RequestConstraints {
 }
 
 export interface EffectiveConstraints {
+  maxPricePaise?: number | undefined;
   diet: Diet;
   allergens: string[];
   unknownAllergens: string[];
@@ -65,6 +67,7 @@ export function mergeConstraints(p: ProfileConstraints, r: RequestConstraints = 
     unknownAllergens: norm.unknown.filter((u) => !(FISH_OR_SEAFOOD.test(u) && ONLY_FISH.test(u))),
     city: p.city,
     maxTotalPaise: r.maxTotalPaise ?? null,
+    maxPricePaise: r.maxPricePaise,
     defaultBudgetPaise: p.defaultBudgetPaise ?? null,
   };
 }
@@ -72,6 +75,8 @@ export function mergeConstraints(p: ProfileConstraints, r: RequestConstraints = 
 export function evaluateDish(c: EffectiveConstraints, dish: PolicyDish, restaurant: PolicyRestaurant): Violation[] {
   const v: Violation[] = [];
   const id = dish.id;
+  if (c.maxPricePaise !== undefined && dish.pricePaise > c.maxPricePaise)
+    v.push({ code: "BUDGET_EXCEEDED", dishId: id, message: "This dish exceeds your per-dish price limit." });
   if (c.unknownAllergens.length)
     v.push({ code: "METADATA_INVALID", dishId: id, message: `The catalogue does not label ${c.unknownAllergens.map((a) => `"${a}"`).join(", ")}, so no dish can be verified as safe. Labelled allergens: ${ALLERGENS.join(", ")}.` });
   if (dish.restaurantId !== restaurant.id)

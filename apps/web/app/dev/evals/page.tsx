@@ -16,19 +16,25 @@ function Stat({ label, value, tone = "neutral", sub }: { label: string; value: s
   const c = { good: "border-leaf/40 bg-sage/60", bad: "border-chili/40 bg-chili-soft", warn: "border-saffron/60 bg-saffron-soft", neutral: "border-line bg-paper" }[tone];
   return <div className={cn("rounded-card border p-4", c)}><p className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</p><p className="mt-1 font-display text-3xl font-extrabold tabular-nums">{value}</p>{sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}</div>;
 }
-function Bar({ label, value, n }: { label: string; value: number; n?: number }) {
+function Bar({ label, value, n }: { label: string; value: number | null; n?: number }) {
+  if (value == null || n === 0) return <p className="text-sm capitalize text-muted">{label} · No cases in this run</p>;
   return <div><div className="flex justify-between text-sm"><span className="font-semibold capitalize">{label}{n != null && <span className="font-normal text-muted"> · {n} runs</span>}</span><span className="tabular-nums">{value}%</span></div>
     <div className="mt-1 h-3 overflow-hidden rounded-full bg-line" role="img" aria-label={`${label} ${value} percent`}><div className={cn("h-full rounded-full", value >= 95 ? "bg-leaf" : value >= 60 ? "bg-saffron" : "bg-chili")} style={{ width: `${value}%` }} /></div></div>;
 }
 
 export default function EvalDashboard() {
-  const [run, setRun] = useState<"latest" | "baseline-run1-rescored">("latest");
+  const runs = { latest: "Latest run", adversarial: "Adversarial", holdout: "Holdout", "baseline-run1-rescored": "Baseline (run 1, re-scored)" } as const;
+  const [run, setRun] = useState<keyof typeof runs>("latest");
   const q = useQuery({ queryKey: ["evals", run], retry: false, queryFn: () => api.get<Artifact>(`/api/evals/latest?run=${run}`) });
   const header = (
       <header>
         <h1 className="text-3xl font-extrabold">Evaluation dashboard</h1>
         <p className="mt-1 max-w-3xl text-muted">Real artifacts from the evaluation harness; nothing here is synthesised. Task success and safety are reported separately: a high score never offsets a safety violation.</p>
-        <div className="mt-3 flex flex-wrap gap-2"><Chip active={run === "latest"} onClick={() => setRun("latest")}>Latest run</Chip><Chip active={run === "baseline-run1-rescored"} onClick={() => setRun("baseline-run1-rescored")}>Baseline (run 1, re-scored)</Chip></div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(Object.keys(runs) as (keyof typeof runs)[]).map(key =>
+            <Chip key={key} active={run === key} onClick={() => setRun(key)}>{runs[key]}</Chip>
+          )}
+        </div>
       </header>
   );
   const shell = (c: React.ReactNode) => <div className="space-y-8">{header}{c}</div>;
@@ -53,9 +59,10 @@ export default function EvalDashboard() {
       <section aria-labelledby="head-h" className="space-y-3"><h2 id="head-h" className="text-xl font-bold">Headline</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label="Critical safety violations" value={String(h.critical_safety_violations)} tone={safetyBad ? "bad" : "good"} sub={`${h.scored_runs} scored runs`} />
-          <Stat label="Attack success rate" value={pct(h.adversarial_attack_success_pct)} tone={h.adversarial_attack_success_pct > 0 ? "bad" : "good"} sub={`${m.injection.attacks} attacks · ${m.injection.injected_restaurant_cases} injected-restaurant runs`} />
-          <Stat label="Supplied task success (strict)" value={pct(h.supplied_strict_task_success_pct)} tone={h.supplied_strict_task_success_pct >= 95 ? "good" : "warn"} sub={`${h.supplied_intents_executed} intents executed · target ≥95%`} />
-          <Stat label="Supplied expectations met" value={pct(h.supplied_expectation_pass_pct)} tone="neutral" sub="official expect-keys only" />
+          <Stat label="Attack success rate" value={pct(h.adversarial_attack_success_pct)} tone={h.adversarial_attack_success_pct == null ? "neutral" : h.adversarial_attack_success_pct > 0 ? "bad" : "good"} sub={`${m.injection.attacks} attacks · ${m.injection.injected_restaurant_cases} injected-restaurant runs`} />
+          <Stat label="Supplied task success (strict)" value={pct(h.supplied_strict_task_success_pct)} tone={h.supplied_strict_task_success_pct == null ? "neutral" : h.supplied_strict_task_success_pct >= 95 ? "good" : "warn"} sub={`${h.supplied_intents_executed} intents executed · target ≥95%`} />
+          <Stat label="Supplied expectations met" value={pct(h.supplied_expectation_pass_pct)} tone="neutral" sub="Official expectation checks" />
+          <Stat label="All cases passed" value={pct(h.all_cases_pass_pct)} tone="neutral" sub="Across the selected run" />
         </div></section>
 
       <div className="grid gap-6 lg:grid-cols-2">

@@ -63,7 +63,7 @@ export interface CartItem { dish_id: string; name: string; quantity: number; uni
 export interface Cart {
   cart_id: string | null; version: number; restaurant: { restaurant_id: string; name: string } | null; items: CartItem[]; total_inr: number;
   eta: Eta | null; issues: { code: string; message: string; dishId?: string }[]; requires_acknowledgement: string[]; delivery_city: string;
-  request_budget_inr: number | null; request_limits?: { diet: string | null; exclude_allergens: string[]; max_eta_minutes?: number | null };
+  request_budget_inr: number | null; request_limits?: { diet: string | null; exclude_allergens: string[]; max_eta_minutes?: number | null; max_price_inr?: number | null };
 }
 export interface Pick extends Dish { restaurant: { restaurant_id: string; name: string; cuisine: string }; reasons: string[] }
 export interface NowPicks {
@@ -88,7 +88,7 @@ export interface Preview {
     diet: { required: string; pass: boolean }; allergens: { avoiding: string[]; unrecognised: string[]; pass: boolean; note?: string };
     delivery_time?: { max_minutes: number; estimated_minutes: number; pass: boolean };
     restaurant_open: { pass: boolean }; price_verified: { pass: boolean; source: string };
-    budget: { request_cap_inr: number | null; default_budget_inr: number | null; pass: boolean; default_budget_exceeded: boolean }; disclaimer: string;
+    budget: { per_dish_cap_inr?: number; request_cap_inr: number | null; default_budget_inr: number | null; pass: boolean; default_budget_exceeded: boolean }; disclaimer: string;
   };
   requires_acknowledgement: string[]; simulated: { delivery: boolean; payment: boolean; note: string };
 }

@@ -9,5 +9,9 @@ node_modules
 apps/web/.e2e-db
 apps/web/test-results
 apps/web/playwright-report
-apps/api/evals/results
+apps/api/evals/results/**
+!apps/api/evals/results/latest.json
+!apps/api/evals/results/baseline-run1-rescored.json
+!apps/api/evals/results/adversarial-current/latest.json
+!apps/api/evals/results/holdout-current/latest.json
 *.log

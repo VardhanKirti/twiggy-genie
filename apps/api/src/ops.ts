@@ -20,11 +20,12 @@ import { orders } from "./db/schema.js";
  * `userId` comes from authenticated server context ONLY; no operation accepts a user id argument.
  */
 const safetyInputs = { diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  max_price_inr: z.number().positive().multipleOf(0.01).optional().describe("Price ceiling for each dish, independent of the whole-cart budget."),
   max_eta_minutes: z.number().positive().optional().describe("Maximum simulated delivery time for the entire cart. Keep the user's limit on subsequent calls."),
   replace_max_total: z.boolean().optional().describe("true ONLY when the user just stated a new budget for this order: max_total_inr then replaces the earlier cap instead of only lowering it."),
 };
-type SafetyInput = { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean; max_eta_minutes?: number };
-export const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total, maxEtaMinutes: args.max_eta_minutes });
+type SafetyInput = { max_total_inr?: number; max_price_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean; max_eta_minutes?: number };
+export const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), maxPricePaise: rupees(args.max_price_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total, maxEtaMinutes: args.max_eta_minutes });
 
 export interface Op {
   name: string;
@@ -49,7 +50,7 @@ const CartItemOut = z.object({ rating: z.number().optional(),
 });
 const CartOut = z.object({
   cart_id: z.string().nullable(), version: z.number(), restaurant: z.object({ restaurant_id: z.string(), name: z.string() }).nullable(),
-  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), request_limits: z.object({ diet: z.string().nullable(), exclude_allergens: z.array(z.string()), max_eta_minutes: z.number().nullable() }).optional(), eta: Eta,
+  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), request_limits: z.object({ diet: z.string().nullable(), exclude_allergens: z.array(z.string()), max_eta_minutes: z.number().nullable(), max_price_inr: inr.nullable() }).optional(), eta: Eta,
   issues: z.array(z.object({ code: z.string(), message: z.string(), dishId: z.string().optional() })),
   requires_acknowledgement: z.array(z.string()), delivery_city: z.string(),
 });
@@ -178,7 +179,7 @@ const defs = [
         allergens: z.object({ avoiding: z.array(z.string()), unrecognised: z.array(z.string()), note: z.string().optional(), pass: z.literal(true) }),
         restaurant_open: z.object({ pass: z.literal(true) }),
         price_verified: z.object({ pass: z.literal(true), source: z.string() }),
-        budget: z.object({ request_cap_inr: inr.nullable(), default_budget_inr: inr.nullable(), pass: z.literal(true), default_budget_exceeded: z.boolean() }),
+        budget: z.object({ per_dish_cap_inr: inr.optional(), request_cap_inr: inr.nullable(), default_budget_inr: inr.nullable(), pass: z.literal(true), default_budget_exceeded: z.boolean() }),
         delivery_time: z.object({ max_minutes: z.number(), estimated_minutes: z.number(), pass: z.literal(true) }).optional(),
         disclaimer: z.string(),
       }), requires_acknowledgement: z.array(z.enum(["high_value", "default_budget"])),

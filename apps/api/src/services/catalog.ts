@@ -119,6 +119,7 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const [cart] = await db.select({ request: carts.requestSafety, cap: carts.maxTotalPaise }).from(carts).where(eq(carts.userId, userId));
   const cons = constraintsFor(profile, {
     diet: stricterDiet(cart?.request.diet ?? "nonveg", p.diet ?? "nonveg"),
+    maxPricePaise: cart?.request.maxPricePaise,
     extraAllergens: [...(cart?.request.extraAllergens ?? []), ...(p.exclude_allergens ?? [])],
   });
   const rs = await db.select().from(restaurants).where(eq(restaurants.city, profile.city));

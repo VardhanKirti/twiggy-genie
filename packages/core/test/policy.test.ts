@@ -13,6 +13,11 @@ const c = (diet: Diet, allergens: string[] = [], extra = {}) =>
 const codes = (d: PolicyDish, cons = c("nonveg"), r = R) => evaluateDish(cons, d, r).map((v) => v.code);
 
 describe("diet matrix (4 diets × 3 veg types × jain flag)", () => {
+  it("applies the unit ceiling independently of quantity and total", () => {
+    const limit = c("veg", [], { maxPricePaise: 10000, maxTotalPaise: 30000 });
+    expect(codes(dish({ pricePaise: 10000 }), limit)).toEqual([]);
+    expect(codes(dish({ pricePaise: 10001 }), limit)).toEqual(["BUDGET_EXCEEDED"]);
+  });
   const cases: [Diet, string, boolean, boolean][] = [
     ["veg", "veg", false, true], ["veg", "veg", true, true], ["veg", "egg", false, false], ["veg", "nonveg", false, false],
     ["jain", "veg", true, true], ["jain", "veg", false, false], ["jain", "egg", true, false], ["jain", "nonveg", false, false],

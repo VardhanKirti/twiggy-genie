@@ -11,6 +11,7 @@ RUN pnpm install --frozen-lockfile --filter @twiggy/api...
 COPY packages/core packages/core
 COPY apps/api apps/api
 COPY data data
+RUN node -e "for (const name of ['latest','baseline-run1-rescored','adversarial-current/latest','holdout-current/latest']) { const report = require('./apps/api/evals/results/'+name+'.json'); if (!report.meta?.run_id || !report.metrics?.headline || !report.results?.length) throw Error('Incomplete evaluation artifact '+name); }"
 ENV NODE_ENV=production PORT=3001
 EXPOSE 3001
 USER node

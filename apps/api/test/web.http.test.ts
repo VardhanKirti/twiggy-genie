@@ -85,6 +85,14 @@ describe("preferences + eval-dashboard endpoints", () => {
     else expect(r.statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: "/api/evals/latest?run=../../etc/passwd" })).statusCode).toBe(400);
   });
+  it.each(["latest", "baseline-run1-rescored", "adversarial", "holdout"])("serves the published %s report with its original cases", async run => {
+    const response = await app.inject({ method: "GET", url: `/api/evals/latest?run=${run}` });
+    expect(response.statusCode).toBe(200);
+    const report = response.json();
+    expect(report.meta.run_id).toBeTruthy();
+    expect(report.cases.length).toBeGreaterThan(0);
+    expect(report.metrics.headline).toBeDefined();
+  });
 });
 
 describe("bonus endpoints: auth, CSRF and input validation", () => {

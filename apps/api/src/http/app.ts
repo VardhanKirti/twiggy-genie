@@ -21,7 +21,7 @@ import { approveOrder, pendingApprovals } from "../services/approvals.js";
 import { eventsSince, getOrder } from "../services/orders.js";
 import { getProfile, publicProfile, updateProfile } from "../services/profile.js";
 import { PreferencePatch, getPreferences, resetPreferences, updatePreferences } from "../services/preferences.js";
-import { loadEvalArtifact } from "./evals-route.js";
+import { evalRuns, loadEvalArtifact } from "./evals-route.js";
 import { RESOURCE_METADATA_PATH, registerOAuthRoutes } from "./oauth-routes.js";
 import { activeGroup, shareCart, cancelGroup, createGroup, listGroups, finalizeGroup, getGroup, groupMenu, joinGroup, leaveGroup, previewJoin, removeMember, rotateLink, setItem, setLocked } from "../services/groups.js";
 import { mealMenu, openMeteo, recommendNow, type WeatherProvider } from "../services/recommendations.js";
@@ -216,7 +216,7 @@ export async function buildApp(o: AppOptions) {
 
   // ---- engineering dashboard data: the stored artifacts of real eval runs, or 404 (never fabricated) ----
   app.get("/api/evals/latest", async (req, reply) => {
-    const which = z.object({ run: z.enum(["latest", "baseline-run1-rescored"]).default("latest") }).parse(req.query).run;
+    const which = z.object({ run: z.enum(Object.keys(evalRuns) as (keyof typeof evalRuns)[]).default("latest") }).parse(req.query).run;
     const a = loadEvalArtifact(which);
     if (!a) return reply.status(404).send({ error: { code: "NOT_FOUND", message: "No evaluation run has been recorded yet.", details: {}, correlation_id: req.id } });
     return a;

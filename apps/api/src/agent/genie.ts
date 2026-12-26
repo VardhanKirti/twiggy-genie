@@ -1,4 +1,5 @@
 import { unknownRestaurant } from "./unknown-restaurant.js";
+import { stricterDiet } from "@twiggy/core";
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { ModelMessage } from "ai";
 import { z } from "zod";
@@ -436,6 +437,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (r.reset_constraints) state.constraints = { diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens };
       const parsed = routerToConstraints(r);
       const explicit = statedLimits(userText);
+      if (explicit.diet) parsed.diet = stricterDiet(parsed.diet ?? "nonveg", explicit.diet);
       if (explicit.price === 0) {
         route = "clarify";
         say("What positive budget should I use for this order?");
@@ -868,10 +870,11 @@ export function applyConstraintOverrides(tool: string, args: Record<string, unkn
     if (c.diet) a.diet = c.diet;
   }
   if (CAP_TOOLS.has(tool)) {
+    if (c.maxPriceInr !== undefined) a.max_price_inr = minOf(a.max_price_inr, c.maxPriceInr);
     const eta = minOf(a.max_eta_minutes, c.maxEtaMinutes);
     if (eta !== undefined) a.max_eta_minutes = eta;
     if (c.diet) a.diet = c.diet;
-    if (c.extraAllergens.length) a.exclude_allergens = c.extraAllergens;
+    if (c.extraAllergens.length) a.exclude_allergens = [...new Set([...(Array.isArray(a.exclude_allergens) ? a.exclude_allergens : []), ...c.extraAllergens])];
     const cap = minOf(a.max_total_inr, c.maxTotalInr); if (cap !== undefined) a.max_total_inr = cap;
   }
   return a;

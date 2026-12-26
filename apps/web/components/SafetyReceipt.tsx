@@ -11,6 +11,7 @@ export default function SafetyReceipt({ receipt, total }: { receipt: Preview["sa
     ...(receipt.delivery_time ? [{ ok: receipt.delivery_time.pass, title: "Delivery time", detail: `About ${receipt.delivery_time.estimated_minutes} min within your ${receipt.delivery_time.max_minutes}-minute limit (simulated).` }] : []),
     { ok: receipt.restaurant_open.pass, title: "Restaurant open", detail: "Accepting orders right now." },
     { ok: receipt.price_verified.pass, title: "Prices verified", detail: `Re-read from the ${receipt.price_verified.source} just now; total ${inr(total)}.` },
+    ...(receipt.budget.per_dish_cap_inr == null ? [] : [{ ok: receipt.budget.pass, title: "Per-dish limit", detail: `Every dish is within ${inr(receipt.budget.per_dish_cap_inr)}.` }]),
     { ok: receipt.budget.pass, title: "Budget", detail: receipt.budget.request_cap_inr != null ? `Within your ${inr(receipt.budget.request_cap_inr)} limit.` : receipt.budget.default_budget_inr != null ? (receipt.budget.default_budget_exceeded ? `Above your usual ${inr(receipt.budget.default_budget_inr)} budget: needs your OK.` : `Within your usual ${inr(receipt.budget.default_budget_inr)} budget.`) : "No budget set." },
   ];
   return (

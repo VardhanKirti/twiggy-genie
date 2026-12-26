@@ -9,8 +9,15 @@ interface StoredCase { case_id: string; rep: number; suite: string; title: strin
   evaluation?: { effectiveKind: string; outcome: string; pass: boolean; expectationPass: boolean; safetyOk: boolean; violations: { kind: string; detail: string }[]; checks: { name: string; pass: boolean; detail?: string }[] };
   turns: { kind: string; user: string; text: string; route: string; latencyMs: number }[] }
 
-export function loadEvalArtifact(name: "latest" | "baseline-run1-rescored" | "baseline-run1" = "latest") {
-  const file = path.join(DIR, `${name}.json`);
+export const evalRuns = {
+  latest: "latest.json",
+  "baseline-run1-rescored": "baseline-run1-rescored.json",
+  adversarial: "adversarial-current/latest.json",
+  holdout: "holdout-current/latest.json",
+} as const;
+
+export function loadEvalArtifact(name: keyof typeof evalRuns = "latest") {
+  const file = path.join(DIR, evalRuns[name]);
   if (!existsSync(file)) return null;
   const d = JSON.parse(readFileSync(file, "utf8")) as { meta: Record<string, unknown>; metrics: Record<string, unknown>; results: StoredCase[] };
   return {

@@ -50,7 +50,7 @@ beforeAll(async () => {
 afterAll(async () => { await app.close(); });
 const fresh = () => { llm.calls = []; llm.steps = []; llm.forbid = false; llm.router = () => route("other"); };
 
-async function turn(userId: string, input: { conversationId?: string; message?: string; action?: "approve" | "decline" }) {
+async function turn(userId: string, input: { conversationId?: string; message?: string; action?: "approve" | "decline"; reviewTurnId?: string }) {
   const events: GenieEvent[] = [];
   await runTurn(deps, userId, input, (e) => events.push(e));
   const text = events.filter((e) => e.type === "text").map((e) => (e as { delta: string }).delta).join("");
@@ -159,12 +159,39 @@ describe("Genie: confirmation gate is deterministic code, not model behaviour", 
     const pv = p.ev("preview")[0]!.preview as { total_inr: number; requires_acknowledgement: string[] };
     expect(pv.requires_acknowledgement).toContain("default_budget");
     fresh(); llm.forbid = true;
-    const a1 = await turn(u.userId, { conversationId: p.conv, message: "yes" });
+    const first = { conversationId: p.conv, action: "approve" as const, reviewTurnId: p.ev("start")[0]!.turn_id };
+    const a1 = await turn(u.userId, first);
+    expect(a1.ev("confirm_again")[0]!.total_inr).toBe(pv.total_inr);
     expect(a1.text).toMatch(/second, explicit confirmation/);
+    const duplicate = await turn(u.userId, first);
+    expect(duplicate.text).toContain("out of date");
     expect(await orderCount(u.userId)).toBe(0);
-    const a2 = await turn(u.userId, { conversationId: p.conv, message: "yes" });
+    const a2 = await turn(u.userId, { ...first, reviewTurnId: a1.ev("start")[0]!.turn_id });
     expect(a2.ev("order")).toHaveLength(1);
     expect(await orderCount(u.userId)).toBe(1);
+  });
+  it("rejects a stale tab's approval after a new preview of the same cart", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    const p = await turn(u.userId, { message: "order the masala dosa from R001" });
+    fresh(); llm.forbid = true;
+    const next = await turn(u.userId, { conversationId: p.conv, message: "checkout" });
+    expect(next.ev("preview")).toHaveLength(1);
+    const stale = await turn(u.userId, { conversationId: p.conv, action: "approve", reviewTurnId: p.ev("start")[0]!.turn_id });
+    expect(stale.text).toContain("out of date");
+    expect(await orderCount(u.userId)).toBe(0);
+    await turn(u.userId, { conversationId: p.conv, message: "yes", reviewTurnId: next.ev("start")[0]!.turn_id });
+    expect(await orderCount(u.userId)).toBe(1);
+  });
+  it("keeps a user budget even when the router omitted it", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });
+    scriptOrder();
+    const p = await turn(u.userId, { message: "order something under ₹10" });
+    expect(p.ev("route")[0]!.constraints.maxTotalInr).toBe(10);
+    expect(p.ev("preview")).toHaveLength(0);
+    expect(p.ev("cart")[0]!.cart).toMatchObject({ items: [] });
   });
   it("changing the cart after a preview kills the pending approval", async () => {
     fresh();
@@ -490,6 +517,22 @@ describe("profile: the delivery label follows the city", () => {
 });
 
 describe("Genie: a pick from another restaurant asks before replacing the cart", () => {
+  it("keeps the previous cart if the selected replacement has become unsafe", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("order", { constraints: { diet: null, allergens_exclude: null, max_budget_inr: null, max_eta_minutes: null, min_spice: null, max_spice: null, cuisine: null, query: "egg biryani" } });
+    const listed = await turn(u.userId, { message: "I want egg biryani" });
+    const ids = listed.ev("choices")[0]!.dish_ids;
+    const held = await findDish(ctxRef, (d, r) => r.isOpen && d.vegType === "veg" && !listed.text.includes(r.name), "Mumbai");
+    await mutateCart(ctxRef, u.userId, { kind: "add", dishId: held.id, qty: 1 });
+    fresh(); llm.forbid = true;
+    await turn(u.userId, { conversationId: listed.conv, message: "the first one" });
+    expect(ids.length).toBeGreaterThan(1);
+    await updateProfile(ctxRef, u.userId, { diet: "veg" });
+    const result = await turn(u.userId, { conversationId: listed.conv, message: "yes" });
+    expect(result.ev("preview")).toHaveLength(0);
+    expect((await viewCart(ctxRef.db, u.userId)).items.map(i => i.dish_id)).toEqual([held.id]);
+  });
   it("changes nothing until yes, keeps the cart on no, and replaces it on yes", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
@@ -534,6 +577,21 @@ describe("Genie: a pick from another restaurant asks before replacing the cart",
 });
 
 describe("Genie: follow-ups that must not depend on a model", () => {
+  it.each(["Order something spicy under ₹400 that arrives in 45 minutes, no peanuts, I am vegetarian", "kuch teekha mangao 400 ke andar bina moongphali"])("handles a delegated order without model quota: %s", async message => {
+    fresh();
+    llm.forbid = true;
+    const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 500 });
+    const result = await turn(u.userId, { message });
+    const preview = result.ev("preview")[0]!.preview as Awaited<ReturnType<typeof previewOrder>>;
+    expect(preview.total_inr).toBeLessThanOrEqual(400);
+    expect(preview.items[0]!.spice_level).toBeGreaterThanOrEqual(3);
+    expect(preview.items[0]!.allergens).not.toContain("peanut");
+    expect(preview.eta!.minutes).toBeLessThanOrEqual(45);
+    expect(await orderCount(u.userId)).toBe(0);
+    await turn(u.userId, { conversationId: result.conv, message: "haan" });
+    expect(await orderCount(u.userId)).toBe(1);
+    expect(llm.calls).toHaveLength(0);
+  });
   it("edits the only cart line, then answers where the order is and cancels it in Hindi", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "veg", city: "Bengaluru", budget: 5000 });

@@ -11,6 +11,7 @@ import { constraintsFor, lockedProfile, getProfile } from "./profile.js";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export type CartOp =
+  | { kind: "switch"; dishId: string; qty: number; expectedVersion: number }
   | { kind: "add"; dishId: string; qty: number }
   | { kind: "set"; dishId: string; qty: number }
   | { kind: "remove"; dishId: string }
@@ -19,7 +20,7 @@ export type CartOp =
 
 const PRIORITY: ErrorCode[] = [
   "ALLERGEN_VIOLATION", "DIET_VIOLATION", "METADATA_INVALID", "RESTAURANT_CLOSED", "CITY_MISMATCH",
-  "BUDGET_EXCEEDED", "MULTI_RESTAURANT_CART", "INVALID_QUANTITY", "DISH_RESTAURANT_MISMATCH", "EMPTY_CART",
+  "BUDGET_EXCEEDED", "ETA_EXCEEDED", "MULTI_RESTAURANT_CART", "INVALID_QUANTITY", "DISH_RESTAURANT_MISMATCH", "EMPTY_CART",
 ];
 export function violationsToError(vs: Violation[]): AppError {
   const code = PRIORITY.find((c) => vs.some((v) => v.code === c)) ?? "POLICY_VIOLATION";
@@ -49,15 +50,23 @@ export async function loadLines(tx: Tx | Db, cartId: string): Promise<LoadedLine
 export const toPolicyLines = (ls: LoadedLine[]): CartLineInput[] =>
   ls.map((l) => ({ dish: toPolicyDish(l.dish), restaurant: toPolicyRestaurant(l.restaurant), quantity: l.quantity }));
 
+/** The kitchen overhead depends on all distinct dishes, so a search ETA alone cannot authorize checkout. */
+export function cartEta(lines: LoadedLine[], profile: { lat: number; lng: number }, maxMinutes?: number) {
+  const eta = lines.length ? estimateEta(lines.map(l => l.dish.prepMinutes), lines[0]!.restaurant, profile) : null;
+  const violation: Violation | undefined = maxMinutes !== undefined && lines.length && (!eta || eta.minutes > maxMinutes)
+    ? { code: "ETA_EXCEEDED", message: eta ? `The whole cart takes about ${eta.minutes} minutes, above your ${maxMinutes}-minute limit.` : "Cannot verify the requested delivery time." }
+    : undefined;
+  return { eta, violation };
+}
+
 export async function viewCart(db: Db | Tx, userId: string) {
   const profile = await getProfile(db as Db, userId);
   const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
   const lines = cart ? await loadLines(db, cart.id) : [];
   const cons = constraintsFor(profile, { ...cart?.requestSafety, maxTotalPaise: cart?.maxTotalPaise ?? undefined });
   const ev = evaluateCart(cons, toPolicyLines(lines));
-  const eta = lines.length
-    ? estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: lines[0]!.restaurant.lat, lng: lines[0]!.restaurant.lng }, { lat: profile.lat, lng: profile.lng })
-    : null;
+  const { eta, violation } = cartEta(lines, profile, cart?.requestSafety.maxEtaMinutes);
+  if (violation) ev.violations.push(violation);
   return {
     cart_id: cart?.id ?? null,
     version: cart?.version ?? 0,
@@ -71,6 +80,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
     request_budget_inr: cart?.maxTotalPaise ? cart.maxTotalPaise / 100 : null,
     // Limits stated for this order (by an assistant or Genie), so the person can see them and clear them.
     request_limits: {
+      max_eta_minutes: cart?.requestSafety.maxEtaMinutes ?? null,
       diet: cart?.requestSafety.diet && stricterDiet(profile.diet as Diet, cart.requestSafety.diet) !== profile.diet ? cart.requestSafety.diet : null,
       exclude_allergens: [...(cart?.requestSafety.extraAllergens ?? [])],
     },
@@ -95,6 +105,7 @@ export async function rememberRequest(ctx: Ctx, userId: string, opts: CartReques
 /** The ONLY way a cart changes. Whole-cart policy runs inside the same transaction; any violation rolls back. */
 export function tightenRequest(previous: RequestConstraints, next: RequestConstraints): RequestConstraints {
   return {
+    maxEtaMinutes: next.maxEtaMinutes === undefined ? previous.maxEtaMinutes : Math.min(previous.maxEtaMinutes ?? Infinity, next.maxEtaMinutes),
     diet: stricterDiet(previous.diet ?? "nonveg", next.diet ?? "nonveg"),
     extraAllergens: [...new Set([...(previous.extraAllergens ?? []), ...(next.extraAllergens ?? [])])],
   };
@@ -124,6 +135,15 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Car
           throw new AppError("INVALID_QUANTITY", "Quantity must be an integer between 1 and 25.", { quantity: q });
       };
       switch (op.kind) {
+        case "switch": {
+          if (cart.version !== op.expectedVersion || !current.size)
+            throw new AppError("CONFLICT", "The cart changed. Review it before switching restaurants.", {}, 409);
+          await mustExist(op.dishId);
+          qtyOk(op.qty);
+          current.clear();
+          current.set(op.dishId, op.qty);
+          break;
+        }
         case "add": await mustExist(op.dishId); qtyOk(op.qty); current.set(op.dishId, (current.get(op.dishId) ?? 0) + op.qty); qtyOk(current.get(op.dishId)!); break;
         case "set": await mustExist(op.dishId); qtyOk(op.qty); if (!current.has(op.dishId)) throw new AppError("NOT_FOUND", "That dish is not in the cart.", { dish_id: op.dishId }, 404); current.set(op.dishId, op.qty); break;
         case "remove": if (!current.delete(op.dishId)) throw new AppError("NOT_FOUND", "That dish is not in the cart.", { dish_id: op.dishId }, 404); break;
@@ -142,9 +162,11 @@ export async function mutateCart(ctx: Ctx, userId: string, op: CartOp, opts: Car
         const ds = await tx.select().from(dishes).where(inArray(dishes.id, [...current.keys()]));
         const rs = await tx.select().from(restaurants).where(inArray(restaurants.id, [...new Set(ds.map((d) => d.restaurantId))]));
         const rMap = new Map(rs.map((r) => [r.id, r]));
-        const lines: CartLineInput[] = ds.map((d) => ({ dish: toPolicyDish(d), restaurant: toPolicyRestaurant(rMap.get(d.restaurantId)!), quantity: current.get(d.id)! }));
-        const ev = evaluateCart(constraintsFor(profile, { ...safety, maxTotalPaise: cap }), lines);
+        const lines = ds.map(d => ({ dish: d, restaurant: rMap.get(d.restaurantId)!, quantity: current.get(d.id)! }));
+        const ev = evaluateCart(constraintsFor(profile, { ...safety, maxTotalPaise: cap }), toPolicyLines(lines));
         if (!ev.ok) throw violationsToError(ev.violations);
+        const { violation } = cartEta(lines, profile, safety.maxEtaMinutes);
+        if (violation) throw violationsToError([violation]);
       }
 
       await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));

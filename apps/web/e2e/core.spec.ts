@@ -1,4 +1,4 @@
-import { addFirstDish, expect, expectNoSeriousA11y, openFirstRestaurant, signUp, test, tool } from "./fixtures";
+import { addFirstDish, expect, expectNoSeriousA11y, openFirstRestaurant, signUp, test, tool, WEB_ORIGIN } from "./fixtures";
 
 test.describe("access control", () => {
   test("logged-out visitors browse restaurants but are sent to log in for menus, checkout and orders", async ({ page }) => {
@@ -140,7 +140,7 @@ test.describe("isolation", () => {
     await expect(page).toHaveURL(/\/orders\/ord_/);
     const orderPath = new URL(page.url()).pathname; const orderId = orderPath.split("/").pop()!;
 
-    const ctxB = await browser.newContext({ baseURL: "http://localhost:3100" }); const pageB = await ctxB.newPage();
+    const ctxB = await browser.newContext({ baseURL: WEB_ORIGIN }); const pageB = await ctxB.newPage();
     await signUp(ctxB, { diet: "nonveg", allergens: [] });
     await pageB.goto(orderPath);
     await expect(pageB.getByRole("heading", { name: "Order not found" })).toBeVisible();

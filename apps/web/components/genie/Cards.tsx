@@ -11,7 +11,7 @@ import type { AssistantMsg, Constraints, ToolStep } from "@/lib/genie";
 
 const TOOL_LABEL: Record<string, string> = {
   search_restaurants: "Searched the menu", get_menu: "Read a menu", add_to_cart: "Added to cart", update_cart_item: "Changed a quantity", remove_from_cart: "Removed from cart",
-  replace_cart_item: "Swapped an item", clear_cart: "Cleared the cart", view_cart: "Checked your cart", preview_order: "Prepared an order summary", place_order: "Placed the order",
+  replace_cart_item: "Swapped an item", switch_restaurant: "Switched restaurants", clear_cart: "Cleared the cart", view_cart: "Checked your cart", preview_order: "Prepared an order summary", place_order: "Placed the order",
   track_order: "Checked order status", list_orders: "Looked at your orders", cancel_order: "Cancelled an order", get_profile: "Read your safety profile",
 };
 

@@ -1,13 +1,13 @@
 import { markOrdersActive } from "../lib/activity.js";
 import { and, eq, isNull } from "drizzle-orm";
-import { estimateEta, evaluateCart, type RequestConstraints, type AckKind } from "@twiggy/core";
+import { evaluateCart, type RequestConstraints, type AckKind } from "@twiggy/core";
 import type { Db } from "../db/client.js";
 import { cartItems, carts, confirmations, groupOrders, orderEvents, orderItems, orders } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
 import { STAGE_SECONDS } from "../lib/lifecycle.js";
 import { canonicalJson, newId, randomToken, sha256 } from "../lib/ids.js";
-import { ensureCart, hardCap, tightenRequest, type CartRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
+import { cartEta, ensureCart, hardCap, tightenRequest, type CartRequest, loadLines, toPolicyLines, violationsToError, type LoadedLine } from "./cart.js";
 import { assertShareIncluded, validateGroupCheckout } from "./groups.js";
 import { constraintsFor, lockedProfile, type ProfileRow } from "./profile.js";
 
@@ -21,6 +21,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 function snapshotHash(userId: string, cartId: string, version: number, lines: LoadedLine[], p: ProfileRow, cap: number | null, request: RequestConstraints, groupId: string | null): string {
   return sha256(canonicalJson({
     userId, cartId, version, groupId, requestDiet: request.diet, requestAllergens: [...(request.extraAllergens ?? [])].sort(),
+    maxEtaMinutes: request.maxEtaMinutes,
     items: lines.map((l) => ({ d: l.dish.id, q: l.quantity, p: l.dish.pricePaise, open: l.restaurant.isOpen })),
     address: { line: p.addressLine, city: p.city, lat: p.lat, lng: p.lng },
     safety: { diet: p.diet, allergens: [...p.allergens].sort(), budget: p.defaultBudgetPaise, cap },
@@ -39,6 +40,8 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
     const cons = constraintsFor(profile, { ...safety, maxTotalPaise: cap ?? undefined });
     const ev = evaluateCart(cons, toPolicyLines(lines));
     if (!ev.ok) throw violationsToError(ev.violations);
+    const { eta, violation } = cartEta(lines, profile, safety.maxEtaMinutes);
+    if (violation) throw violationsToError([violation]);
     await tx.update(carts).set({ requestSafety: safety, maxTotalPaise: cap }).where(eq(carts.id, cart.id));
 
     // A new preview supersedes any earlier open confirmation for this cart.
@@ -53,12 +56,12 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
       totalPaise: ev.totalPaise, requiresHighValueAck: ev.requiredAcks.includes("high_value"),
       requiresBudgetAck: ev.requiredAcks.includes("default_budget"), expiresAt,
     });
-    return { profile, id, expiresAt, lines, ev, cap, version: cart.version, cons };
+    return { profile, id, expiresAt, lines, ev, cap, version: cart.version, cons, eta, maxEtaMinutes: safety.maxEtaMinutes };
   });
 
   const { profile, lines, ev, cons } = result;
   const r = lines[0]!.restaurant;
-  const eta = estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: r.lat, lng: r.lng }, { lat: profile.lat, lng: profile.lng });
+  const eta = result.eta;
   return {
     confirmation_id: result.id,
     expires_at: result.expiresAt.toISOString(),
@@ -74,6 +77,7 @@ export async function previewOrder(ctx: Ctx, userId: string, opts: CartRequest =
     eta,
     delivery: { address: profile.addressLine, city: profile.city },
     safety_receipt: {
+      ...(eta && result.maxEtaMinutes !== undefined ? { delivery_time: { max_minutes: result.maxEtaMinutes, estimated_minutes: eta.minutes, pass: true } } : {}),
       diet: { required: cons.diet, pass: true },
       allergens: { avoiding: cons.allergens, unrecognised: cons.unknownAllergens, ...(cons.avoidFish ? { note: "Fish avoided by serving only vegetarian or egg dishes." } : {}), pass: true },
       restaurant_open: { pass: true },
@@ -162,7 +166,8 @@ export async function placeOrder(ctx: Ctx, userId: string, input: PlaceInput) {
     if (!consumed.length) throw new AppError("CONFIRMATION_ALREADY_USED", "This confirmation was already used.");
 
     const restaurant = lines[0]!.restaurant;
-    const eta = estimateEta(lines.map((l) => l.dish.prepMinutes), { lat: restaurant.lat, lng: restaurant.lng }, { lat: profile.lat, lng: profile.lng });
+    const { eta, violation } = cartEta(lines, profile, cart.requestSafety.maxEtaMinutes);
+    if (violation) throw violationsToError([violation]);
     if (!eta) throw new AppError("INTERNAL", "Cannot compute a delivery estimate; refusing to place order.", {}, 500);
     const now = ctx.now();
     const id = newId("ord");

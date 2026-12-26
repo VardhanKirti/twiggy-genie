@@ -34,6 +34,7 @@ function OwnCart({ onNavigate, shared = false }: { onNavigate?: (() => void) | u
   if (cart.isError) return <div className="p-5"><Notice tone="error" title="Couldn't load your cart">{(cart.error as Error).message}</Notice></div>;
   const limits = [
     c?.request_budget_inr ? `up to ${inr(c.request_budget_inr)}` : "",
+    c?.request_limits?.max_eta_minutes ? `within ${c.request_limits.max_eta_minutes} min` : "",
     c?.request_limits?.diet ? `${c.request_limits.diet} only` : "",
     c?.request_limits?.exclude_allergens.length ? `no ${c.request_limits.exclude_allergens.join(", ").replace(/_/g, " ")}` : "",
   ].filter(Boolean).join(" · ");

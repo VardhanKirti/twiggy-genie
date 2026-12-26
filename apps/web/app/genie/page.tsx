@@ -26,15 +26,27 @@ export default function GeniePage() {
   // ---- voice: push-to-talk in, spoken replies out ----
   const [lang, setLang] = useState<VoiceLang>("en-IN"); const [aloud, setAloud] = useState(false);
   const toSpeak = useRef<string | null>(null); // the reply id to read once it has finished
-  const sendRef = useRef<(i: { message: string }) => void>(() => undefined);
+  const sendRef = useRef<(i: { message: string; review_turn_id?: string }) => void>(() => undefined);
   const voiceTurn = useRef(false);
-  const voice = useSpeechInput((heard) => { voiceTurn.current = true; sendRef.current({ message: heard }); });
+  const voiceReview = useRef<string | undefined>(undefined);
+  const voice = useSpeechInput((heard) => {
+    const review = voiceReview.current;
+    voiceReview.current = undefined;
+    voiceTurn.current = true;
+    sendRef.current({ message: heard, ...(review ? { review_turn_id: review } : {}) });
+  });
   useEffect(() => {
     const m = msgs.find((x): x is AssistantMsg => x.role === "assistant" && x.id === toSpeak.current);
     if (m?.done) { toSpeak.current = null; speak(spokenReply(m)); }
   }, [msgs]);
   useEffect(() => () => stopSpeaking(), []);
-  const talk = () => { if (voice.listening) return voice.stop(); stopSpeaking(); voice.start(lang); };
+  const talk = () => {
+    if (voice.listening) return voice.stop();
+    stopSpeaking();
+    const last = msgs.at(-1);
+    voiceReview.current = last?.role === "assistant" && (last.preview || last.confirmAgain !== undefined) ? last.turnId : undefined;
+    voice.start(lang);
+  };
 
   // Bring the chat back, cards included, for an hour after its last message. The server says whose it is and whether it is still there.
   useEffect(() => {
@@ -48,7 +60,7 @@ export default function GeniePage() {
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [msgs]);
   useEffect(() => () => abort.current?.abort(), []);
 
-  const send = useCallback(async (input: { message?: string; action?: "approve" | "decline" }) => {
+  const send = useCallback(async (input: { message?: string; action?: "approve" | "decline"; review_turn_id?: string }) => {
     if (busy) return;
     const userText = input.message ?? (input.action === "approve" ? "Approve this order" : "Not yet");
     const aid = uid(); setBusy(true);
@@ -69,7 +81,14 @@ export default function GeniePage() {
   }, [busy, conv, qc, aloud]);
   sendRef.current = (i) => void send(i);
 
-  const submit = () => { const t = text.trim(); if (!t || busy) return; setText(""); void send({ message: t }); };
+  const submit = () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    const last = msgs.at(-1);
+    const review = last?.role === "assistant" && (last.preview || last.confirmAgain !== undefined) ? last.turnId : undefined;
+    setText("");
+    void send({ message: t, ...(review ? { review_turn_id: review } : {}) });
+  };
   const stop = () => { abort.current?.abort(); };
   const reset = () => { stopSpeaking(); toSpeak.current = null; abort.current?.abort(); forgetChat(); setConv(undefined); setMsgs([]); setBusy(false); };
 
@@ -106,8 +125,14 @@ export default function GeniePage() {
             {m.error && <Notice tone="error" title={m.error.code === "LLM_UNAVAILABLE" ? "Genie is unavailable" : "That didn't go through"}>{FRIENDLY[m.error.code] ?? m.error.message}</Notice>}
             {m.offer && <OfferCard offer={m.offer} active={m.id === lastId && !busy} busy={busy} onAnswer={(yes) => void send({ message: yes ? "yes" : "no" })} />}
             {m.candidates && !m.offer && <CandidatesCard results={m.candidates} />}
-            {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send(a === "refresh" ? { message: "Show my order summary again" } : { action: a })} />}
+            {m.preview && !m.order && <PreviewCard m={m} active={m.id === lastPreviewId && m.id === lastId} busy={busy} onAction={(a) => void send(a === "refresh" || !m.turnId ? { message: "Show my order summary again" } : { action: a, review_turn_id: m.turnId })} />}
             {m.cart && !m.preview && <CartCard cart={m.cart} />}
+            {m.confirmAgain !== undefined && m.id === lastId && m.turnId && !busy && (
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void send({ action: "approve", review_turn_id: m.turnId! })}>Confirm ₹{m.confirmAgain} and place order</Button>
+                <Button variant="secondary" onClick={() => void send({ action: "decline", review_turn_id: m.turnId! })}>Not yet</Button>
+              </div>
+            )}
             {m.order && <OrderCard order={m.order} />}
             <ToolTimeline tools={m.tools} defaultOpen={!m.done} />
           </article>
@@ -120,7 +145,7 @@ export default function GeniePage() {
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
         {voice.supported ? (
           <label className="inline-flex items-center gap-2 text-muted">Speak in
-            <select value={lang} onChange={(e) => setLang(e.target.value as VoiceLang)} className="min-h-11 rounded-xl border border-line bg-paper px-2 font-medium text-ink">
+            <select value={lang} onChange={(e) => setLang(e.target.value as VoiceLang)} className="h-12 min-w-40 rounded-xl border border-line bg-paper px-2 font-medium text-ink">
               <option value="en-IN">English / Hinglish</option><option value="hi-IN">हिंदी</option>
             </select></label>
         ) : <p className="text-muted">Voice input isn&apos;t available in this browser (try Chrome, Edge or Safari). Typing in Hinglish works everywhere.</p>}
@@ -137,7 +162,7 @@ export default function GeniePage() {
         {busy ? <Button type="button" variant="secondary" onClick={stop} aria-label="Stop listening to this answer"><Square className="size-4" aria-hidden />Stop</Button>
           : <Button type="submit" disabled={!text.trim()} aria-label="Send message"><Send className="size-4" aria-hidden /><span className="hidden sm:inline">Send</span></Button>}
       </form>
-      {voice.supported && !busy && <p className="mt-1 text-center text-xs text-muted">Voice is turned into text by your browser&apos;s speech service. Nothing is ordered until you say yes to the summary.</p>}
+      {voice.supported && !busy && <p className="mt-1 text-center text-xs text-muted">Your browser transcribes speech. Review the summary, then tap Approve or use the mic to say yes.</p>}
       {busy && <p className="mt-1 text-center text-xs text-muted">Stopping only stops the display. Genie finishes the step it is on, so check the cart before asking again.</p>}
     </div>
   );

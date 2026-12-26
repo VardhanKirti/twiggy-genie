@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { expect, expectNoSeriousA11y, signUp, test } from "./fixtures";
+import { expect, expectNoSeriousA11y, signUp, test, API_ORIGIN } from "./fixtures";
 
-const API = "http://localhost:3101";
+const API = API_ORIGIN;
 const CALLBACK = "http://localhost:4999/callback"; // stands in for the assistant; intercepted by the browser
 
 test("connecting an assistant: log in, review, allow, get a working token", async ({ page, request }) => {

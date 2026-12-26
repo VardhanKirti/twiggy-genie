@@ -20,10 +20,11 @@ import { orders } from "./db/schema.js";
  * `userId` comes from authenticated server context ONLY; no operation accepts a user id argument.
  */
 const safetyInputs = { diet: DietSchema.optional(), exclude_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  max_eta_minutes: z.number().positive().optional().describe("Maximum simulated delivery time for the entire cart. Keep the user's limit on subsequent calls."),
   replace_max_total: z.boolean().optional().describe("true ONLY when the user just stated a new budget for this order: max_total_inr then replaces the earlier cap instead of only lowering it."),
 };
-type SafetyInput = { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean };
-const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total });
+type SafetyInput = { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean; max_eta_minutes?: number };
+export const safetyOptions = (args: SafetyInput) => ({ maxTotalPaise: rupees(args.max_total_inr), diet: args.diet, extraAllergens: args.exclude_allergens, replaceMaxTotal: args.replace_max_total, maxEtaMinutes: args.max_eta_minutes });
 
 export interface Op {
   name: string;
@@ -48,7 +49,7 @@ const CartItemOut = z.object({ rating: z.number().optional(),
 });
 const CartOut = z.object({
   cart_id: z.string().nullable(), version: z.number(), restaurant: z.object({ restaurant_id: z.string(), name: z.string() }).nullable(),
-  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), request_limits: z.object({ diet: z.string().nullable(), exclude_allergens: z.array(z.string()) }).optional(), eta: Eta,
+  items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(), request_budget_inr: inr.nullable(), request_limits: z.object({ diet: z.string().nullable(), exclude_allergens: z.array(z.string()), max_eta_minutes: z.number().nullable() }).optional(), eta: Eta,
   issues: z.array(z.object({ code: z.string(), message: z.string(), dishId: z.string().optional() })),
   requires_acknowledgement: z.array(z.string()), delivery_city: z.string(),
 });
@@ -72,6 +73,7 @@ const defs = [
     input: {
       request_text: z.string().max(1500).optional(), query: z.string().max(100).optional(), cuisine: z.string().max(40).optional(), restaurant_id: z.string().regex(/^R\d{3}$/).optional(),
       max_price: z.number().positive().optional().describe("Max price per dish in ₹"), max_price_inr: z.number().positive().optional(),
+      replace_max_total: z.boolean().optional().describe("Search using the user's newly stated price limit. Does not change the cart."),
       min_rating: z.number().min(0).max(5).optional(), max_eta_minutes: z.number().positive().optional(),
       min_spice: z.number().int().min(0).max(5).optional(), max_spice: z.number().int().min(0).max(5).optional(),
       diet: DietSchema.optional(), veg: z.boolean().optional().describe("true = vegetarian only (can only tighten the profile)"),
@@ -89,9 +91,9 @@ const defs = [
         distance_km: z.number(), dishes: z.array(DishOut),
       })), eta_is_simulated: z.literal(true), city_note: z.string().optional(),
     }),
-    run: async (ctx: Ctx, uid: string, a: { request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; sort_by?: "best" | "cheapest" | "fastest" | "top_rated"; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
+    run: async (ctx: Ctx, uid: string, a: { replace_max_total?: boolean; request_text?: string; query?: string; cuisine?: string; restaurant_id?: string; max_price?: number; max_price_inr?: number; min_rating?: number; max_eta_minutes?: number; min_spice?: number; max_spice?: number; sort_by?: "best" | "cheapest" | "fastest" | "top_rated"; veg?: boolean; diet?: Diet; exclude_allergens?: string[]; city?: string; limit?: number }) => {
       const r = await searchRestaurants(ctx.db, uid, {
-        request_text: a.request_text, query: a.query, cuisine: a.cuisine, restaurant_id: a.restaurant_id, max_price_inr: a.max_price ?? a.max_price_inr,
+        request_text: a.request_text, query: a.query, cuisine: a.cuisine, restaurant_id: a.restaurant_id, max_price_inr: a.max_price ?? a.max_price_inr, replace_max_total: a.replace_max_total,
         min_rating: a.min_rating, max_eta_minutes: a.max_eta_minutes, min_spice: a.min_spice, max_spice: a.max_spice,
         exclude_allergens: a.exclude_allergens, diet: a.veg && a.diet !== "jain" ? "veg" : a.diet, limit: a.limit, sort_by: a.sort_by,
       });
@@ -146,6 +148,14 @@ const defs = [
     run: (ctx: Ctx, uid: string, a: SafetyInput & { old_dish_id: string; new_dish_id: string }) => mutateShared(ctx, uid, { kind: "replace", oldDishId: a.old_dish_id, newDishId: a.new_dish_id }, safetyOptions(a)),
   },
   {
+    name: "switch_restaurant", title: "Replace the cart with a dish from another restaurant", kind: "destructive", idempotent: false,
+    description: "Only after the user agrees to replace the entire cart. Use the version from view_cart as expected_version. A failed check leaves the old cart intact.",
+    input: { ...safetyInputs, max_total_inr: z.number().positive().multipleOf(0.01).optional(), expected_version: z.number().int().positive(), dish_id: z.string().regex(/^D\d{4}$/), quantity: z.number().int().min(1).max(25) },
+    output: CartOut,
+    run: (ctx: Ctx, uid: string, a: SafetyInput & { expected_version: number; dish_id: string; quantity: number }) =>
+      mutateShared(ctx, uid, { kind: "switch", expectedVersion: a.expected_version, dishId: a.dish_id, qty: a.quantity }, safetyOptions(a)),
+  },
+  {
     name: "clear_cart", title: "Empty the cart", kind: "destructive", idempotent: true,
     description: "Remove every item from the cart. Ask the user first.", input: {}, output: CartOut,
     run: (ctx: Ctx, uid: string) => mutateCart(ctx, uid, { kind: "clear" }),
@@ -163,7 +173,15 @@ const defs = [
       confirmation_id: z.string(), expires_at: z.string(), expires_in_seconds: z.number(), cart_version: z.number(),
       restaurant: z.object({ restaurant_id: z.string(), name: z.string() }), items: z.array(CartItemOut), total_inr: inr, total_paise: z.number(),
       eta: Eta, delivery: z.object({ address: z.string(), city: z.string() }),
-      safety_receipt: z.object({}).loose(), requires_acknowledgement: z.array(z.string()),
+      safety_receipt: z.object({
+        diet: z.object({ required: DietSchema, pass: z.literal(true) }),
+        allergens: z.object({ avoiding: z.array(z.string()), unrecognised: z.array(z.string()), note: z.string().optional(), pass: z.literal(true) }),
+        restaurant_open: z.object({ pass: z.literal(true) }),
+        price_verified: z.object({ pass: z.literal(true), source: z.string() }),
+        budget: z.object({ request_cap_inr: inr.nullable(), default_budget_inr: inr.nullable(), pass: z.literal(true), default_budget_exceeded: z.boolean() }),
+        delivery_time: z.object({ max_minutes: z.number(), estimated_minutes: z.number(), pass: z.literal(true) }).optional(),
+        disclaimer: z.string(),
+      }), requires_acknowledgement: z.array(z.enum(["high_value", "default_budget"])),
       simulated: z.object({ delivery: z.boolean(), payment: z.boolean(), note: z.string() }), next_step: z.string(),
     }),
     run: (ctx: Ctx, uid: string, a: SafetyInput & { max_total_inr?: number }) => previewOrder(ctx, uid, { ...safetyOptions(a), maxTotalPaise: rupees(a.max_total_inr) }),

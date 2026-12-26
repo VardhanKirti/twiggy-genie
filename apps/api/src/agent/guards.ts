@@ -1,4 +1,59 @@
 import type { GenieState } from "./state.js";
+import { normalizeAllergens } from "@twiggy/core";
+
+/** Read explicit limits independently of the router. Durations, quantities and per-dish prices are separate. */
+export function statedLimits(text: string) {
+  const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1");
+  const caps: number[] = [];
+  const amount = /\b(?:budget|under|below|within|less than|at most|maximum|max|up to|upto|not more than|limit|total)\s*(?:(?:is|of|at|to|ka|hai)\s*)?[:=]?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d|\s*(?:min(?:ute)?s?|hours?|km|people|plates?)\b)/gi;
+  const currency = /(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d)/gi;
+  const hinglish = /\b(\d+)(?:\s*(?:rupees?|rupaye?|rs\.?))?\s*(?:ke (?:andar|neeche)|se (?:kam|zyada nahi)|tak\b|के अंदर|से कम|तक)/gu;
+  for (const pattern of [amount, currency, hinglish]) {
+    for (const m of words.matchAll(pattern)) caps.push(Number(m[1]));
+  }
+  const perDish = /\b(?:per (?:dish|item|plate|person)|each|a piece)\b/.test(words);
+  const price = caps.length ? Math.min(...caps) : undefined;
+  const allergies = new Set<string>();
+  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|no|without|avoid|exclude|bina)\b)[\p{L}\p{M}_-]+){0,3})/gu;
+  for (const m of words.matchAll(exclusions)) {
+    const phrase = m[2]!.split(/\s+(?:in|on|for|please|and|but|with|under|below|within|no|without|avoid|exclude)\b/)[0]!;
+    const normalized = normalizeAllergens([phrase]);
+    if (normalized.canonical.length) {
+      normalized.canonical.forEach(a => allergies.add(a));
+      continue;
+    }
+    const first = phrase.replace(/^(?:any|severe) /, "").split(" ")[0]!;
+    const known = normalizeAllergens([first]).canonical;
+    if (known.length) known.forEach(a => allergies.add(a));
+    else if (/^(?:sesame|mustard|fish|til)$/.test(first) || m[1]!.startsWith("allerg")) allergies.add(first);
+  }
+  return { price, perDish, allergies: [...allergies] };
+}
+
+/** A narrow, fully parsed request delegates the dish choice to Genie. Anything left over goes to the router. */
+export function delegatedMeal(text: string) {
+  const words = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1").replace(/[.,!?]/g, " ").replace(/\s+/g, " ").trim();
+  if (/\d\.\d/.test(text)) return null;
+  if (!/\b(?:order|get me|mangao|mangwao|order kar do)\b/.test(words) || !/\b(?:something|anything|kuch)\b/.test(words)) return null;
+  const { price, allergies, perDish } = statedLimits(words);
+  const time = words.match(/\b(\d{1,3})\s*(?:min(?:ute)?s?)\b/);
+  const spicy = /\b(?:spicy|teekha|tikha)\b/.test(words);
+  const diet = /\bjain\b/.test(words) ? "jain" : /\b(?:veg|vegetarian|shakahari)\b/.test(words) ? "veg" : undefined;
+  const numbers = words.match(/\d+/g) ?? [];
+  if (numbers.length !== (time ? 2 : 1) || perDish || !price || !Number.isSafeInteger(price) || (!time && !spicy && !diet && !allergies.length)) return null;
+  const remaining = words
+    .replace(/\b(?:no|without|bina)\s+(?:peanuts?|nuts?|groundnuts?|moongphali|dairy|gluten|eggs?|soy|shellfish)\b/g, " ")
+    .replace(/(?:₹|\brs\.?|\binr)?\s*\d+\s*(?:min(?:ute)?s?|rupees?|ke andar|se kam)?/g, " ")
+    .replace(/\b(?:order|get me|mangao|mangwao|kar do|something|anything|kuch|spicy|teekha|tikha|under|below|within|in|that|arrives|arrive|delivered|delivery|and|please|i am|im|i'm|a|veg|vegetarian|shakahari|jain|mujhe|budget|is|hai|mein|for me|less than|up to|at most)\b/g, " ")
+    .trim();
+  if (remaining || (time && Number(time[1]) === 0)) return null;
+  return {
+    maxTotalInr: price, extraAllergens: allergies,
+    ...(time ? { maxEtaMinutes: Number(time[1]) } : {}),
+    ...(diet ? { diet: diet as "veg" | "jain" } : {}),
+    ...(spicy ? { minSpice: 3 } : {}),
+  };
+}
 
 // Devanagari (\u0900-\u097f) is kept so a spoken Hindi "हाँ" survives; the danda (।॥) is punctuation.
 const norm = (t: string) => t.toLowerCase().replace(/[’']/g, "").replace(/[\u0964\u0965]/g, " ").replace(/[^a-z0-9₹\p{Script=Devanagari} ]+/gu, " ").replace(/\s+/g, " ").trim();

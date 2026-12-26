@@ -80,6 +80,14 @@ const WHERE = [
 export const asksWhereOrderIs = (text: string): boolean => WHERE.some((re) => re.test(words(text).join(" ")));
 
 export type Swap = "cheaper" | "milder";
+/** A named edit must resolve to exactly one line. Match whole words so "rice" never selects "price". */
+export function namedSwap(text: string, lines: { name: string }[]) {
+  const match = /^(?:swap|change|replace) (?:the |my )?(.+?) (?:for|with|to) (?:something |a |one |the )?(cheaper|less spicy|milder)(?: one)?$/.exec(words(text).join(" "));
+  if (!match) return null;
+  const target = ` ${match[1]} `;
+  const matches = lines.flatMap((line, index) => ` ${words(line.name).join(" ")} `.includes(target) ? [index] : []);
+  return { index: matches.length === 1 ? matches[0]! : null, by: match[2] === "cheaper" ? "cheaper" as const : "milder" as const };
+}
 const SWAP = [
   /^(?:(?:swap|change|replace) (?:it|that|this) )?(?:(?:for|with|to) )?(?:(?:something|a|one|the) )?(cheaper|less spicy|milder)(?: one)?(?: instead)?$/,
   /^(?:(?:isse|isko|ise|usse) )?(sasta|kam teekha|kam tikha)(?: wala| wali)?(?: (?:kar do|kardo|karo|do|chahiye|laga do))?$/,

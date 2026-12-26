@@ -62,4 +62,8 @@ The `/mcp` handler marks the request when its bearer token came from OAuth. `pla
 
 ## Transaction and conversation concurrency
 
+Genie binds each approval to the turn that presented it. The web client sends `review_turn_id` for an approval button, a typed reply or a spoken reply to a pending review. The server checks it under the conversation lock. The higher-total prompt gets a new turn ID, so a duplicate click on the first summary cannot approve both stages. The checkout confirmation stays in server state. External MCP clients use the separate preview and placement contract.
+
+The cart stores the delivery deadline alongside its temporary safety constraints. Each mutation, preview and placement computes the whole-cart ETA. The checkout snapshot includes the deadline. Restaurant changes use one version-checked transaction that validates the replacement before deleting the old items.
+
 The checkout transaction locks the owner profile and cart before validating the effective policy. Each cart carries the union of temporary allergens, the strictest selected diet and its lowest total budget cap. Clearing the cart starts a fresh request. Group finalization replaces the host cart in one transaction and records the group identity. Preview and placement recheck all group members. Native PostgreSQL uses a separate bounded connection pool for conversation advisory locks, leaving commerce connections available during a chat turn. PGlite uses the in-process turn queue.

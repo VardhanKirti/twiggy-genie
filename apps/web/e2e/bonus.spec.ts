@@ -1,4 +1,4 @@
-import { expect, expectNoSeriousA11y, signUp, test, tool } from "./fixtures";
+import { expect, expectNoSeriousA11y, signUp, test, tool, WEB_ORIGIN } from "./fixtures";
 import type { BrowserContext } from "@playwright/test";
 
 interface MenuDish { dish_id: string; name: string; veg_type: string; allergens: string[]; orderable: boolean }
@@ -51,7 +51,7 @@ test.describe("group ordering", () => {
     expect(invite).toMatch(/\/g\/grp_/);
 
     // guest: vegetarian + peanut allergy, in a separate browser context
-    const gctx = await browser.newContext({ baseURL: "http://localhost:3100" }); const gpage = await gctx.newPage();
+    const gctx = await browser.newContext({ baseURL: WEB_ORIGIN }); const gpage = await gctx.newPage();
     await signUp(gctx, { diet: "veg", allergens: ["peanut"] });
     await gpage.goto(new URL(invite).pathname);
     await expect(gpage.getByRole("heading", { name: /Join .*group order/ })).toBeVisible();
@@ -98,7 +98,7 @@ test.describe("group ordering", () => {
     await page.getByRole("button", { name: "New 15-minute link" }).click();
     await expect(page.getByLabel("Invite link")).not.toHaveValue(oldInvite);
 
-    const other = await browser.newContext({ baseURL: "http://localhost:3100" }); const op = await other.newPage();
+    const other = await browser.newContext({ baseURL: WEB_ORIGIN }); const op = await other.newPage();
     await signUp(other, { diet: "nonveg", allergens: [] });
     await op.goto(groupPath);
     await expect(op.getByRole("heading", { name: "Group not found" })).toBeVisible();

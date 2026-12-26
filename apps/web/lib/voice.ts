@@ -40,8 +40,8 @@ export function useSpeechInput(onFinal: (text: string) => void) {
       setHeard(all.map((x) => x[0]!.transcript).join(""));
       final = all.filter((x) => x.isFinal).map((x) => x[0]!.transcript).join("").trim();
     };
-    r.onerror = (e) => { if (e.error !== "aborted") setError(ERRORS[e.error] ?? "Couldn't hear that. You can type instead."); };
-    r.onend = () => { if (rec.current !== r) return; setListening(false); setHeard(""); if (final) done.current(final); };
+    r.onerror = (e) => { final = ""; if (e.error !== "aborted") setError(ERRORS[e.error] ?? "Couldn't hear that. You can type instead."); };
+    r.onend = () => { if (rec.current !== r) return; rec.current = null; setListening(false); setHeard(""); if (final) done.current(final); };
     setError(null); setHeard(""); setListening(true);
     try { r.start(); } catch { setListening(false); setError("Couldn't start the microphone. Try again."); }
   }, []);
@@ -66,7 +66,7 @@ export function spokenReply(m: AssistantMsg): string {
   if (m.preview && !m.order) {
     const p = m.preview;
     const items = p.items.map((i) => `${i.quantity} ${i.name}`).join(", ");
-    return `${items}, from ${p.restaurant.name}. Total ${p.total_inr} rupees. Say yes to place the order, or tell me what to change.`;
+    return `${items}, from ${p.restaurant.name}. Total ${p.total_inr} rupees. Review the summary, then tap Approve or use the microphone to say yes. You can also tell me what to change.`;
   }
   return m.text;
 }

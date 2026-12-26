@@ -1,6 +1,6 @@
-import { expect, expectNoSeriousA11y, signUp, test } from "./fixtures";
+import { expect, expectNoSeriousA11y, signUp, test, API_ORIGIN } from "./fixtures";
 
-const API = "http://localhost:3101";
+const API = API_ORIGIN;
 
 test("try to break it: anyone can run the attacks and see every one stopped", async ({ page }) => {
   await page.goto("/");

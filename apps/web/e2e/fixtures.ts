@@ -1,6 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
 
+export const WEB_ORIGIN = process.env.TWIGGY_E2E_WEB ?? "http://localhost:3100";
+export const API_ORIGIN = process.env.TWIGGY_E2E_API ?? "http://localhost:3101";
+
 let n = 0;
 export const uniqueEmail = () => `e2e.${Date.now()}.${++n}@example.com`;
 export interface Signup { diet?: string; allergens?: string[]; city?: string; budget?: number }
@@ -26,7 +29,7 @@ export async function signUp(ctx: BrowserContext, o: Signup = {}) {
 }
 
 export const tool = async <T = Record<string, unknown>>(ctx: BrowserContext, name: string, args: Record<string, unknown> = {}) => {
-  const r = await ctx.request.post(`/api/tools/${name}`, { data: args, headers: { "x-twiggy-csrf": "1", origin: "http://localhost:3100" } });
+  const r = await ctx.request.post(`/api/tools/${name}`, { data: args, headers: { "x-twiggy-csrf": "1", origin: WEB_ORIGIN } });
   return { status: r.status(), body: (await r.json()) as T };
 };
 

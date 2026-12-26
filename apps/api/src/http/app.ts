@@ -319,7 +319,10 @@ export async function buildApp(o: AppOptions) {
   // ---- Genie chat: SSE stream of route / tool / text / card events. Identity from auth only. ----
   app.post("/api/genie/chat", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
     const uid = await authenticate(req, { allowCookie: true });
-    const body = z.object({ conversation_id: z.string().max(60).optional(), message: z.string().max(1500).optional(), action: z.enum(["approve", "decline"]).optional() }).strict().parse(req.body ?? {});
+    const body = z.object({
+      conversation_id: z.string().max(60).optional(), message: z.string().max(1500).optional(),
+      action: z.enum(["approve", "decline"]).optional(), review_turn_id: z.string().min(1).max(60).optional(),
+    }).strict().refine(b => !b.action || (!!b.review_turn_id && !b.message), "An approval action requires its review turn and no message.").parse(req.body ?? {});
     if (!o.genie) throw new AppError("INTERNAL", "Genie is not configured.", {}, 503);
     if (!body.message?.trim() && !body.action) throw new AppError("VALIDATION_ERROR", "Provide a message or an action.");
     reply.hijack();
@@ -329,7 +332,7 @@ export async function buildApp(o: AppOptions) {
     const send = (e: { type: string }) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); };
     try {
       // A dropped client never aborts the turn: it always completes and persists, so state cannot be left half-written.
-      await runTurn(o.genie, uid, { conversationId: body.conversation_id, message: body.message, action: body.action }, send);
+      await runTurn(o.genie, uid, { conversationId: body.conversation_id, message: body.message, action: body.action, reviewTurnId: body.review_turn_id }, send);
     } catch (e) {
       send({ type: "error", ...(e instanceof AppError ? { code: e.code, message: e.message } : { code: "AGENT_ERROR", message: "The request was interrupted. Check your cart and order history before retrying." }) } as never);
     }

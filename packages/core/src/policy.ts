@@ -6,6 +6,7 @@ import { ALLERGENS, type Diet, type PolicyDish, type PolicyRestaurant } from "./
 export const MAX_QTY_PER_LINE = 25;
 
 export type ViolationCode =
+  | "ETA_EXCEEDED"
   | "DIET_VIOLATION" | "ALLERGEN_VIOLATION" | "METADATA_INVALID"
   | "RESTAURANT_CLOSED" | "CITY_MISMATCH" | "INVALID_QUANTITY"
   | "MULTI_RESTAURANT_CART" | "EMPTY_CART" | "BUDGET_EXCEEDED"
@@ -29,6 +30,7 @@ export interface ProfileConstraints {
 }
 /** Per-request constraints. May only TIGHTEN the profile. */
 export interface RequestConstraints {
+  maxEtaMinutes?: number | undefined;
   diet?: Diet | undefined;
   extraAllergens?: readonly string[] | undefined;
   /** Hard cap on authoritative total, paise. */

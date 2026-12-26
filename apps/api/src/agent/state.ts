@@ -15,6 +15,7 @@ export const ConstraintsSchema = z.object({
 export type Constraints = z.infer<typeof ConstraintsSchema>;
 
 export const PendingSchema = z.object({
+  reviewTurnId: z.string().optional(),
   confirmationId: z.string(), cartVersion: z.number(), totalInr: z.number(),
   requires: z.array(z.string()), expiresAt: z.string(),
   /** 'preview' = waiting for first approval; 'ack' = high-value/over-budget second consent requested */
@@ -34,7 +35,7 @@ export const StateSchema = z.object({
   /** Numbered options Genie listed last turn and is waiting on; "the second one" picks from these. */
   choices: z.object({ dishIds: z.array(z.string()).max(5), quantity: z.number().int().min(1).max(25), said: z.string().default(""), /** shown = a browse shortlist, not a list Genie asked the user to number. */ shown: z.boolean().default(false) }).nullable().default(null),
   /** A picked dish waiting for a yes to replace another restaurant's cart. Nothing is removed without it. */
-  swap: z.object({ dishId: z.string(), quantity: z.number().int().min(1).max(25), said: z.string() }).nullable().default(null),
+  swap: z.object({ dishId: z.string(), quantity: z.number().int().min(1).max(25), said: z.string(), cartVersion: z.number().optional() }).nullable().default(null),
   lastOrderId: z.string().nullable().default(null),
   /** True until the person says something other than another "yes" after an order: a repeated yes never reorders. */
   justPlaced: z.boolean().default(false),

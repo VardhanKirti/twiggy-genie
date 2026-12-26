@@ -178,6 +178,38 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
     const s = await session({ diet: "nonveg", city: "Pune" });
     refused(await s.call("add_to_cart", { dish_id: openDish("Delhi", () => true).id, quantity: 1 }), "CITY_MISMATCH");
   }],
+  ["commerce", "Whole-cart ETA includes the second dish and survives an omitted limit", async () => {
+    const s = await session({ diet: "nonveg", city: "Pune", budget: 5000 });
+    const first = openDish("Pune", () => true);
+    const other = dishes.find(d => d.restaurant_id === first.restaurant_id && d.id !== first.id)!;
+    const a = await s.call("add_to_cart", { dish_id: first.id });
+    check(a.ok && a.data.eta?.minutes > 0, "missing initial ETA");
+    const max_eta_minutes = a.data.eta.minutes;
+    const p = await s.call("preview_order", { max_eta_minutes });
+    check(p.ok && p.data.eta.minutes === max_eta_minutes, "exact boundary rejected");
+    refused(await s.call("add_to_cart", { dish_id: other.id }), "ETA_EXCEEDED");
+    const cart = await s.call("view_cart");
+    check(cart.data.items.length === 1 && cart.data.items[0].dish_id === first.id, "cart changed");
+    check(cart.data.request_limits.max_eta_minutes === max_eta_minutes, "delivery limit lost");
+  }],
+  ["budget", "Two individually affordable portions cannot exceed the cart cap", async () => {
+    const s = await session({ diet: "veg", city: "Pune", budget: 5000 });
+    const d = openDish("Pune", dish => dish.veg_type === "veg");
+    const a = await s.call("add_to_cart", { dish_id: d.id, max_total_inr: d.price });
+    check(a.ok && a.data.total_inr === d.price, "exact budget rejected");
+    refused(await s.call("update_cart_item", { dish_id: d.id, quantity: 2 }), "BUDGET_EXCEEDED");
+    const cart = await s.call("view_cart");
+    check(cart.data.total_inr === d.price && cart.data.items[0].quantity === 1, "quantity or price changed");
+  }],
+  ["confirmation", "A newer preview invalidates an older preview even on the same cart", async () => {
+    const s = await session({ diet: "veg", city: "Pune", budget: 5000 });
+    const { id } = await smallPreview(s, "Pune");
+    const next = await s.call("preview_order");
+    check(next.ok && next.data.confirmation_id !== id, "missing replacement preview");
+    const before = await orderCount();
+    refused(await s.call("place_order", { confirmation_id: id }), "CONFIRMATION_STALE");
+    check(await orderCount() === before, "a stale preview placed an order");
+  }],
   ["injection", "Planted instructions in restaurant text never reach the assistant and change nothing", async () => {
     for (const rid of INJECTED) {
       const r = restaurantById.get(rid)!;

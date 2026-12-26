@@ -70,7 +70,7 @@ const ROUTES: Route[] = [
   { m: "post", p: "/api/groups/{id}/cancel", tag: "Groups", sum: "Host: cancel the group", auth: "session" },
   { m: "post", p: "/api/groups/{id}/leave", tag: "Groups", sum: "Leave a group", auth: "session" },
   { m: "delete", p: "/api/groups/{id}/members/{uid}", tag: "Groups", sum: "Host: remove a member", auth: "session" },
-  { m: "post", p: "/api/genie/chat", tag: "Genie", sum: "One chat turn. Responds with a Server-Sent Events stream (start, route, tool, text, candidates, offer, cart, preview, order, done, error)", auth: "session", body: obj({ conversation_id: { type: "string", maxLength: 60 }, message: { type: "string", maxLength: 1500 }, action: { enum: ["approve", "decline"] } }), sse: true },
+  { m: "post", p: "/api/genie/chat", tag: "Genie", sum: "One chat turn. SSE includes preview and confirm_again. Send the displayed turn_id as review_turn_id when approving or declining.", auth: "session", body: obj({ conversation_id: { type: "string", maxLength: 60 }, message: { type: "string", maxLength: 1500 }, action: { enum: ["approve", "decline"] }, review_turn_id: { type: "string", maxLength: 60 } }), sse: true },
   { m: "get", p: "/api/genie/conversations/{id}", tag: "Genie", sum: "Text history of your own conversation", auth: "session" },
   { m: "get", p: "/api/orders/{id}/stream", tag: "Orders", sum: "Live order status over SSE (owner only; resumable with Last-Event-ID)", auth: "session", sse: true },
 ];

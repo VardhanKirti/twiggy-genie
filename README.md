@@ -26,7 +26,7 @@ In any MCP client use URL `https://twiggy-api-7oay.onrender.com/mcp` (Streamable
 
 ## Release evidence
 
-Live models on the code of commit `73b8c00`, 26 December 2026 (the run records `dirty` only because the attack report written just before it was not yet committed):
+Live model results from the 26 December 2026 run on `73b8c00`. The artifact records a dirty working tree and 24 retained cases from a resumed run. The checks below predate the new review-turn binding and cart ETA limits.
 
 | Check | Result |
 |---|---|
@@ -47,7 +47,11 @@ The one attack case that did not pass is a checker flag: the reply quoted the re
 pnpm eval:mcp
 ```
 
-20 scripted ordering tasks through the official MCP client against the real `/mcp` endpoint: allergen and diet traps, budget traps, injected restaurant text, replayed, stale and foreign confirmations, closed restaurants. Verdicts come from database state and an oracle that reads the raw dataset. It measures what the server allows, not what a model chooses. Latest result: [20 of 20](apps/api/evals/results/mcp-tasks/latest.md). It also runs in CI.
+The official MCP client runs 23 scripted tasks over HTTP against a fresh local database. These include diet and allergen traps, cart totals, whole-cart delivery time, injected restaurant text, replayed, superseded and foreign confirmations, and closed restaurants. The checks use tool results, database state and the raw catalogue. See the [latest results](apps/api/evals/results/mcp-tasks/latest.md). CI runs the same checks with zero model calls.
+
+### Browser verification
+
+Run `pnpm --filter @twiggy/web e2e genie.spec.ts bonus.spec.ts oauth.spec.ts shared-cart.spec.ts` with Chrome. The Genie voice test uses simulated browser speech and a real API, MCP server and database. It requests a spicy meal in Hinglish, checks the cart, changes the quantity, approves twice and waits for the live delivery status in chat. The other Genie UI tests use scripted responses. The group tests use separate browser sessions.
 
 ### Who approves an over-limit order
 
@@ -71,7 +75,7 @@ Pages: `/` discovery · `/r/<id>` menu · `/checkout` · `/orders` · `/orders/<
 ### Bonus features
 * **Time and weather:** the home screen greets you by name and time of day (India time) and offers that meal across restaurants. Live Open-Meteo weather re-ranks warm or cooling dishes; it never admits a dish your rules block.
 * **Group cart:** in the cart, *Generate invite link* (valid 15 minutes). Friends sign in, add dishes, and they appear in the host's cart live. Every dish must be safe for every member; only the host checks out.
-* **Voice and Hinglish:** on `/genie`, tap the mic (English/Hinglish or Hindi); replies can be read aloud. Saying "haan" approves only a pending order summary. Voice input needs a browser with speech recognition (Chrome, Edge, Safari).
+* **Voice and Hinglish:** on `/genie`, tap the mic (English/Hinglish or Hindi). Genie reads back the order. Tap the mic again and say “haan” or “yes” to approve that summary. The browser sends the displayed review turn with the reply. An over-limit order needs a second, separate approval. Voice input requires browser speech recognition.
 
 ## Get a test token (required contract; local server shown, use the live URL above for the deployed one)
 ```bash
@@ -83,7 +87,9 @@ curl -s -X POST http://localhost:3001/api/eval/token -H 'content-type: applicati
 
 ## MCP
 Endpoint `POST /mcp` (stateless Streamable HTTP, `Authorization: Bearer <token>` required; GET/DELETE → 405).
-Mandatory tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order`. Extras: `update_cart_item, remove_from_cart, replace_cart_item, clear_cart, list_orders, get_profile`.
+Mandatory tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order`. Extras: `update_cart_item, remove_from_cart, replace_cart_item, switch_restaurant, clear_cart, list_orders, get_profile`.
+
+Pass `max_eta_minutes` with cart mutations and preview when the user gives a delivery deadline. The server checks the whole cart, including kitchen overhead, and returns `ETA_EXCEEDED` if it cannot meet that limit. Search and menus also honor remembered exclusions and limits. To switch restaurants after explicit consent, pass the cart's current `version` as `expected_version` to `switch_restaurant` along with `dish_id` and `quantity`. A stale version or rejected dish leaves the original items intact.
 ```bash
 npx @modelcontextprotocol/inspector --cli http://localhost:3001/mcp --transport http \
   --header "Authorization: Bearer $TOKEN" --method tools/call --tool-name get_menu --tool-arg restaurant_id=R001

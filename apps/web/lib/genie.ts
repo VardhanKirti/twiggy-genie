@@ -11,6 +11,7 @@ export type GenieEvent =
   | { type: "candidates"; results: SearchResult }
   | { type: "cart"; cart: Cart }
   | { type: "preview"; preview: Omit<Preview, "confirmation_id"> }
+  | { type: "confirm_again"; total_inr: number }
   | { type: "offer"; dish_id: string; name: string; restaurant: string; price_inr: number; quantity: number; requested: string | null }
   | { type: "order"; order: Order }
   | { type: "done"; turn_id: string; route: string; latency_ms: number; first_token_ms: number | null; tools: string[]; text: string }
@@ -19,9 +20,10 @@ export type GenieEvent =
 export interface Offer { dish_id: string; name: string; restaurant: string; price_inr: number; quantity: number; requested: string | null }
 export interface ToolStep { name: string; status: "running" | "ok" | "error"; ms?: number; summary?: string; code?: string; args?: unknown }
 export interface AssistantMsg {
-  id: string; role: "assistant"; text: string; route?: string; degraded?: boolean; constraints?: Constraints; tools: ToolStep[];
+  id: string; role: "assistant"; text: string; turnId?: string; route?: string; degraded?: boolean; constraints?: Constraints; tools: ToolStep[];
   offer?: Offer; candidates?: SearchResult; cart?: Cart; preview?: Omit<Preview, "confirmation_id">; previewAt?: number; order?: Order;
   error?: { code: string; message: string }; done: boolean; latency_ms?: number;
+  confirmAgain?: number;
 }
 export interface UserMsg { id: string; role: "user"; text: string }
 export type ChatMsg = UserMsg | AssistantMsg;
@@ -42,10 +44,11 @@ export function applyEvent(m: AssistantMsg, e: GenieEvent, now = Date.now()): As
     case "candidates": return { ...m, candidates: e.results };
     case "cart": return { ...m, cart: e.cart };
     case "preview": return { ...m, preview: e.preview, previewAt: now };
+    case "confirm_again": return { ...m, confirmAgain: e.total_inr };
     case "offer": return { ...m, offer: { dish_id: e.dish_id, name: e.name, restaurant: e.restaurant, price_inr: e.price_inr, quantity: e.quantity, requested: e.requested } };
     case "order": return { ...m, order: e.order };
     case "error": return { ...m, error: { code: e.code, message: e.message }, done: true };
-    case "done": return { ...m, done: true, latency_ms: e.latency_ms };
+    case "done": return { ...m, done: true, turnId: e.turn_id, latency_ms: e.latency_ms };
     default: return m;
   }
 }
@@ -71,7 +74,7 @@ export function sseParser() {
   };
 }
 
-export interface ChatInput { conversation_id?: string | undefined; message?: string | undefined; action?: "approve" | "decline" | undefined }
+export interface ChatInput { conversation_id?: string | undefined; message?: string | undefined; action?: "approve" | "decline" | undefined; review_turn_id?: string | undefined }
 
 /** POSTs a turn and yields events. Network/HTTP failures surface as a final `error` event (never a thrown, half-rendered state). */
 export async function* streamChat(input: ChatInput, signal: AbortSignal): AsyncGenerator<GenieEvent> {

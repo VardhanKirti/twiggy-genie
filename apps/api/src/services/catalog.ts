@@ -1,9 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  estimateEta, evaluateDish, haversineKm, type EffectiveConstraints, type PolicyDish, type PolicyRestaurant,
+  estimateEta, evaluateDish, haversineKm, stricterDiet, type EffectiveConstraints, type PolicyDish, type PolicyRestaurant,
 } from "@twiggy/core";
 import type { Db } from "../db/client.js";
-import { dishes, restaurants } from "../db/schema.js";
+import { carts, dishes, restaurants } from "../db/schema.js";
 import { AppError } from "../lib/errors.js";
 import { constraintsFor, getProfile, type ProfileRow } from "./profile.js";
 
@@ -33,6 +33,8 @@ export interface SearchParams {
   cuisine?: string | undefined;
   restaurant_id?: string | undefined;
   max_price_inr?: number | undefined;
+  /** A new user-stated budget may widen this search without altering the cart. */
+  replace_max_total?: boolean | undefined;
   min_rating?: number | undefined;
   max_eta_minutes?: number | undefined;
   min_spice?: number | undefined;
@@ -114,7 +116,11 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const namedDishes = [...new Set(names.map(({ name }) => name.replace(/\s*\([^)]*\)$/, "").trim())
     .filter(name => request.includes(" " + tokens(name).join(" ") + " ")))];
   const profile = await getProfile(db, userId);
-  const cons = constraintsFor(profile, { diet: p.diet, extraAllergens: p.exclude_allergens });
+  const [cart] = await db.select({ request: carts.requestSafety, cap: carts.maxTotalPaise }).from(carts).where(eq(carts.userId, userId));
+  const cons = constraintsFor(profile, {
+    diet: stricterDiet(cart?.request.diet ?? "nonveg", p.diet ?? "nonveg"),
+    extraAllergens: [...(cart?.request.extraAllergens ?? []), ...(p.exclude_allergens ?? [])],
+  });
   const rs = await db.select().from(restaurants).where(eq(restaurants.city, profile.city));
   const byId = new Map(rs.map((r) => [r.id, r]));
   // Only this city's dishes (indexed by restaurant), and only the requested restaurant when one is named, instead of loading the whole catalogue.
@@ -122,7 +128,8 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const all = scope.length ? await db.select().from(dishes).where(inArray(dishes.restaurantId, scope)) : [];
   const qTokens = p.query ? queryTokens(p.query, cons.allergens) : [];
   const asked = p.query ? queryDiet(p.query) : null;
-  const maxPrice = p.max_price_inr ?? (p.query ? queryPrice(p.query) : undefined);
+  const requestedPrice = p.max_price_inr ?? (p.query ? queryPrice(p.query) : undefined);
+  const maxPrice = cart?.cap == null || p.replace_max_total ? requestedPrice : Math.min(requestedPrice ?? Infinity, cart.cap / 100);
   const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
   const sortBy: SortBy = p.sort_by ?? tokens(p.query ?? "").map((t) => SORT_WORDS[t]).find((s) => s && s !== "best") ?? "best";
 
@@ -135,7 +142,9 @@ export async function searchRestaurants(db: Db, userId: string, p: SearchParams)
   const isDishName = catalogueNames.some(nameHas);
   let filtered: Record<string, number> = {};
   let hits: { d: DishRow; r: RestaurantRow; eta: number | null; score: number }[] = [];
-  const lim = { price: maxPrice, eta: p.max_eta_minutes ?? (p.query ? queryEta(p.query) : undefined), rating: p.min_rating, minSpice: p.min_spice, maxSpice: p.max_spice };
+  const requestedEta = p.max_eta_minutes ?? (p.query ? queryEta(p.query) : undefined);
+  const etaCap = cart?.request.maxEtaMinutes;
+  const lim = { price: maxPrice, eta: etaCap === undefined ? requestedEta : Math.min(requestedEta ?? Infinity, etaCap), rating: p.min_rating, minSpice: p.min_spice, maxSpice: p.max_spice };
   const collect = () => {
     filtered = {}; hits = [];
     const bump = (k: string) => (filtered[k] = (filtered[k] ?? 0) + 1);
@@ -237,7 +246,8 @@ export async function getMenu(db: Db, userId: string, restaurantId: string) {
   const profile = await getProfile(db, userId);
   const [r] = await db.select().from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
   if (!r) throw new AppError("NOT_FOUND", `Restaurant ${restaurantId} not found.`, { restaurant_id: restaurantId }, 404);
-  const cons = constraintsFor(profile);
+  const [cart] = await db.select({ request: carts.requestSafety, cap: carts.maxTotalPaise }).from(carts).where(eq(carts.userId, userId));
+  const cons = constraintsFor(profile, cart?.request);
   const ds = await db.select().from(dishes).where(eq(dishes.restaurantId, r.id));
   ds.sort((a, b) => a.id.localeCompare(b.id));
   return {
@@ -247,7 +257,11 @@ export async function getMenu(db: Db, userId: string, restaurantId: string) {
     },
     menu: ds.map((d) => {
       const v = evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r));
-      return { ...dishView(d, etaFor(profile, r, d)?.minutes ?? null), orderable: v.length === 0, blocked_by: [...new Set(v.map((x) => x.code))] };
+      const eta = etaFor(profile, r, d)?.minutes ?? null;
+      const blocked = new Set(v.map(x => x.code));
+      if (cart?.cap != null && d.pricePaise > cart.cap) blocked.add("BUDGET_EXCEEDED");
+      if (cart?.request.maxEtaMinutes !== undefined && (eta === null || eta > cart.request.maxEtaMinutes)) blocked.add("ETA_EXCEEDED");
+      return { ...dishView(d, eta), orderable: blocked.size === 0, blocked_by: [...blocked] };
     }),
     eta_is_simulated: true,
   };
@@ -270,6 +284,7 @@ export async function suggestAlternatives(db: Db, userId: string, dishId: string
     if (!r || d.id === orig.id) continue;
     if (within.restaurantId && d.restaurantId !== within.restaurantId) continue;
     if (within.maxPricePaise !== undefined && d.pricePaise > within.maxPricePaise) continue;
+    if (request.maxEtaMinutes !== undefined && (etaFor(profile, r, d)?.minutes ?? Infinity) > request.maxEtaMinutes) continue;
     if (evaluateDish(cons, toPolicyDish(d), toPolicyRestaurant(r)).length) continue;
     const dist = (r.cuisine === origR.cuisine ? 0 : 100) + (r.id === origR.id ? 0 : 50) + Math.abs(d.pricePaise - orig.pricePaise) / 100 + Math.abs(d.spiceLevel - orig.spiceLevel) * 5;
     out.push({ d, dist });

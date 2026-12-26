@@ -1,4 +1,4 @@
-import { expect, expectNoSeriousA11y, signUp, test, addFirstDish, openFirstRestaurant } from "./fixtures";
+import { expect, expectNoSeriousA11y, signUp, test, addFirstDish, openFirstRestaurant, WEB_ORIGIN } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
@@ -68,7 +68,7 @@ for (const s of SIZES) {
 
       const list = (await (await context.request.get("/api/catalog/restaurants?city=Bengaluru")).json()) as { restaurants: { restaurant_id: string; is_open: boolean }[] };
       const rid = list.restaurants.find((x) => x.is_open)!.restaurant_id;
-      const g = await context.request.post("/api/groups", { data: { restaurant_id: rid }, headers: { "x-twiggy-csrf": "1", origin: "http://localhost:3100" } });
+      const g = await context.request.post("/api/groups", { data: { restaurant_id: rid }, headers: { "x-twiggy-csrf": "1", origin: WEB_ORIGIN } });
       expect(g.status()).toBe(201); const gid = ((await g.json()) as { group_id: string }).group_id;
       await page.goto(`/groups/${gid}`); await expect(page.getByRole("complementary", { name: "Group summary" })).toBeVisible(); await audit(page, `group-${s.name}`);
     });

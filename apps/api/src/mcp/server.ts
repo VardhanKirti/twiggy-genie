@@ -1,17 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { Diet } from "@twiggy/core";
 import { rememberRequest } from "../services/cart.js";
 import { auditEvents } from "../db/schema.js";
 import type { Ctx } from "../lib/ctx.js";
 import { AppError } from "../lib/errors.js";
-import { OPS, type Op } from "../ops.js";
+import { OPS, safetyOptions, type Op } from "../ops.js";
 import { withSpan } from "../lib/telemetry.js";
 import { WIDGET_HTML, WIDGET_MIME, WIDGET_TOOLS, WIDGET_URI } from "./widget.js";
 
 const TOOL_TIMEOUT_MS = 20_000;
 /** Tools whose limits outlive a refusal (see rememberRequest). */
-const TAKES_LIMITS = new Set(["add_to_cart", "update_cart_item", "replace_cart_item", "preview_order"]);
+const TAKES_LIMITS = new Set(["add_to_cart", "update_cart_item", "replace_cart_item", "switch_restaurant", "preview_order"]);
 
 const ARG_ALIASES: Record<string, string> = {
   dishId: "dish_id", restaurantId: "restaurant_id", orderId: "order_id", confirmationId: "confirmation_id",
@@ -97,9 +96,9 @@ async function executeInner(ctx: Ctx, op: Op, caller: Caller, args: unknown): Pr
 export async function executeFromAssistant(ctx: Ctx, op: Op, caller: Caller, args: unknown): ReturnType<typeof execute> {
   const r = await execute(ctx, op, caller, args);
   if (!r.ok && TAKES_LIMITS.has(op.name) && r.error.code !== "VALIDATION_ERROR") {
-    const a = normalizeArgs(op, args).args as { max_total_inr?: number; diet?: Diet; exclude_allergens?: string[]; replace_max_total?: boolean };
-    if (a.max_total_inr !== undefined || a.diet || a.exclude_allergens?.length)
-      await rememberRequest(ctx, caller.userId, { maxTotalPaise: a.max_total_inr === undefined ? undefined : Math.round(a.max_total_inr * 100), diet: a.diet, extraAllergens: a.exclude_allergens, replaceMaxTotal: a.replace_max_total });
+    const a = safetyOptions(normalizeArgs(op, args).args);
+    if (a.maxTotalPaise !== undefined || a.diet || a.extraAllergens?.length || a.maxEtaMinutes !== undefined)
+      await rememberRequest(ctx, caller.userId, a);
   }
   return r;
 }

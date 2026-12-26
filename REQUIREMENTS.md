@@ -66,6 +66,8 @@ Constraint Passport · Verified Recommendation Engine (eligibility-filter → tr
 
 ---
 ## G. Historical progress ledger (superseded for hardening and database verification)
+
+Current verification is in [README](README.md) and [EVALUATIONS](EVALUATIONS.md). In particular, the group service now rechecks member profiles at preview and placement. The conversational confirmation gate also binds the current review turn, and the cart checks the requested delivery time through placement. The historical rows below describe earlier builds.
 Verified by executed tests (2026-12-22): `packages/core` 50 tests, `apps/api` 169 tests (real Postgres engine via PGlite, fake clock, official MCP SDK client over HTTP), plus the Playwright suite. Also exercised live: the server process, `curl`, and the **MCP Inspector CLI** (`tools/list` → 14 tools, `tools/call get_menu`).
 
 | Req | Status | Evidence / remaining |

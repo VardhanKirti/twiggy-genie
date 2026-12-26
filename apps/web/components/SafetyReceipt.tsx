@@ -7,7 +7,8 @@ export default function SafetyReceipt({ receipt, total }: { receipt: Preview["sa
   const diet = DIETS.find((d) => d.id === receipt.diet.required)?.label ?? receipt.diet.required;
   const rows: { ok: boolean; title: string; detail: string }[] = [
     { ok: receipt.diet.pass, title: "Diet check", detail: `Every dish matches ${diet}.` },
-    { ok: receipt.allergens.pass, title: "Allergen check", detail: receipt.allergens.avoiding.length ? `None of the dishes list ${receipt.allergens.avoiding.map(allergenLabel).join(", ")}.` : "You listed no allergens." },
+    { ok: receipt.allergens.pass, title: "Allergen check", detail: [receipt.allergens.avoiding.length ? `None of the dishes list ${receipt.allergens.avoiding.map(allergenLabel).join(", ")}.` : "", receipt.allergens.note].filter(Boolean).join(" ") || "You listed no allergens." },
+    ...(receipt.delivery_time ? [{ ok: receipt.delivery_time.pass, title: "Delivery time", detail: `About ${receipt.delivery_time.estimated_minutes} min within your ${receipt.delivery_time.max_minutes}-minute limit (simulated).` }] : []),
     { ok: receipt.restaurant_open.pass, title: "Restaurant open", detail: "Accepting orders right now." },
     { ok: receipt.price_verified.pass, title: "Prices verified", detail: `Re-read from the ${receipt.price_verified.source} just now; total ${inr(total)}.` },
     { ok: receipt.budget.pass, title: "Budget", detail: receipt.budget.request_cap_inr != null ? `Within your ${inr(receipt.budget.request_cap_inr)} limit.` : receipt.budget.default_budget_inr != null ? (receipt.budget.default_budget_exceeded ? `Above your usual ${inr(receipt.budget.default_budget_inr)} budget: needs your OK.` : `Within your usual ${inr(receipt.budget.default_budget_inr)} budget.`) : "No budget set." },

@@ -8,7 +8,7 @@ import { AppError } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { issueToken, revokeToken } from "../services/auth.js";
 import {
-  addUserNumbers, approvalFor, claimCheck, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, type Facts,
+  addUserNumbers, approvalFor, claimCheck, delegatedMeal, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, looksLikeJailbreak, needsReferenceClarification, statedLimits, type Facts,
 } from "./guards.js";
 import { auditTurn } from "./auditor.js";
 import { withSpan } from "../lib/telemetry.js";
@@ -19,7 +19,7 @@ import { CART_SYSTEM, DISCOVERY_SYSTEM, PROMPT_VERSION, ROUTER_SYSTEM, SUPPORT_S
 import { choiceIndex, pickOptions, wantsOptions, wantsSwap, type Option } from "./choices.js";
 import { saysEggetarian, toMenuWords } from "./dish-words.js";
 import { inUserLanguage, isHinglish, replyHint } from "./language.js";
-import { asksToAdd, asksToCancel, asksWhereOrderIs, cancelsTheOrder, goAheadWithoutSaying, onlyBrowsing, parseEdit, parseSwap, pickSwap, wantsCheapest, type CartEdit, type MenuDish, type Swap } from "./edits.js";
+import { asksToAdd, asksToCancel, asksWhereOrderIs, cancelsTheOrder, goAheadWithoutSaying, namedSwap, onlyBrowsing, parseEdit, parseSwap, pickSwap, wantsCheapest, type CartEdit, type MenuDish, type Swap } from "./edits.js";
 import { parseUsual, type UsualDish } from "./usual.js";
 import { mergeConstraints, newState, StateSchema, trimSeen, type Constraints, type GenieState } from "./state.js";
 
@@ -31,6 +31,7 @@ export type GenieEvent =
   | { type: "candidates"; results: unknown }
   | { type: "cart"; cart: unknown }
   | { type: "preview"; preview: unknown }
+  | { type: "confirm_again"; total_inr: number }
   | { type: "choices"; dish_ids: string[] }
   | { type: "offer"; dish_id: string; name: string; restaurant: string; price_inr: number; quantity: number; requested: string | null }
   | { type: "order"; order: unknown }
@@ -38,7 +39,7 @@ export type GenieEvent =
   | { type: "error"; code: string; message: string };
 
 export interface GenieDeps { withConversationLock?: ((id: string, fn: () => Promise<void>) => Promise<void>) | undefined; ctx: Ctx; llm: () => LlmClient; mcpUrl: string }
-export interface TurnInput { conversationId?: string | undefined; message?: string | undefined; action?: "approve" | "decline" | undefined }
+export interface TurnInput { conversationId?: string | undefined; message?: string | undefined; action?: "approve" | "decline" | undefined; reviewTurnId?: string | undefined }
 
 export const RouterOut = z.object({
   route: z.enum(["order", "browse", "modify_cart", "support", "clarify", "other"]),
@@ -66,7 +67,7 @@ export function buildRouterPrompt(a: { history: { role: string; text: string }[]
 }
 
 const READ_TOOLS = new Set(["search_restaurants", "get_menu", "view_cart", "get_profile", "track_order", "list_orders"]);
-const CART_MUTATORS = ["add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item", "clear_cart"];
+const CART_MUTATORS = ["add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item", "switch_restaurant", "clear_cart"];
 const ROLE_TOOLS: Record<"discovery" | "cart" | "support", string[]> = {
   discovery: ["search_restaurants", "get_profile"],
   cart: ["view_cart", "add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item", "preview_order", "search_restaurants", "get_menu"],
@@ -168,7 +169,10 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (restatedBudget && CAP_TOOLS.has(name) && state.constraints.maxTotalInr !== undefined) {
         args.max_total_inr = state.constraints.maxTotalInr; args.replace_max_total = true;
       }
-      if (name === "search_restaurants") args.request_text = userText;
+      if (name === "search_restaurants") {
+        args.request_text = userText;
+        if (restatedBudget) args.replace_max_total = true;
+      }
       const ts = Date.now();
       if (!internal) sink({ type: "tool", name, status: "start", args: summarizeArgs(args) });
       const r = await mcp!.call(name, args, { readOnly: READ_TOOLS.has(name) });
@@ -228,6 +232,13 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (!cartR.ok || !profR.ok) throw new AppError("INTERNAL", "Ordering service unavailable.", {}, 503);
       cartCtx.cart = cartR.data as Record<string, unknown>; cartCtx.profile = profR.data as Record<string, unknown>;
       const cartNow = cartR.data as { version: number; items: unknown[] };
+      // A button or a reply from another tab must refer to the exact summary or extra approval shown there.
+      if ((input.action || (input.reviewTurnId && (isPureApproval(userText) || isPureDecline(userText)))) &&
+          (!input.reviewTurnId || input.reviewTurnId !== state.pending?.reviewTurnId)) {
+        route = "checkout";
+        say("This approval is out of date. Ask for a fresh order summary and review it before approving.");
+        return await finish();
+      }
       const lapsed = !!state.pending && state.pending.cartVersion === cartNow.version && new Date(state.pending.expiresAt).getTime() <= ctx.now().getTime();
       if (state.pending && (state.pending.cartVersion !== cartNow.version || lapsed)) state.pending = null; // cart changed/expired ⇒ preview is dead
       // Saying yes to an expired summary never orders: it prepares a new one, re-checked now, that needs its own yes.
@@ -281,9 +292,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         route = "order"; sink({ type: "route", route, constraints: state.constraints });
         if (isPureDecline(userText)) say(inUserLanguage(swap.said, "No problem, your cart is unchanged.", "Theek hai, aapka cart waisa hi hai.", "ठीक है, आपका कार्ट वैसा ही है।"));
         else {
-          const cleared = await exec("clear_cart", {});
-          if (cleared.ok) await addPicked(swap.dishId, swap.quantity, swap.said);
-          else say(`${inUserLanguage(swap.said, "I couldn't empty the cart.", "Cart khali nahi ho paya.", "कार्ट खाली नहीं हो पाया।")} ${cleared.error.message}`);
+          if (swap.cartVersion !== cartNow.version) say("Your cart changed. Please review it before switching restaurants.");
+          else await addPicked(swap.dishId, swap.quantity, swap.said, swap.cartVersion);
         }
         return await finish();
       }
@@ -310,10 +320,17 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
 
       // ============ deterministic gate: a cheaper or milder version of the only dish in the cart ============
       const swapBy = parseSwap(userText);
-      if (swapBy && lines.length === 1) {
+      const named = swapBy ? null : namedSwap(userText, lines);
+      if (named?.index === null || (swapBy && lines.length > 1)) {
+        route = "clarify";
+        sink({ type: "route", route, constraints: state.constraints });
+        say("Which dish in your cart should I swap?");
+        return await finish();
+      }
+      if (named || (swapBy && lines.length === 1)) {
         route = "modify_cart"; sink({ type: "route", route, constraints: state.constraints });
         state.choices = null;
-        await swapDish(swapBy, lines[0]!);
+        await swapDish(named?.by ?? swapBy!, lines[named?.index ?? 0]!);
         return await finish();
       }
 
@@ -345,7 +362,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       }
 
       // "order kar do" with a filled cart and no open summary means this cart: show it for approval, do not go searching.
-      if (!emptyCart && goAheadWithoutSaying(userText) && !/add|जोड़/i.test(userText)) {
+      if (!emptyCart && (goAheadWithoutSaying(userText) || userText === "Show my order summary again") && !/add|जोड़/i.test(userText)) {
         route = "checkout"; sink({ type: "route", route, constraints: state.constraints });
         const pv = await exec("preview_order", {}); lastCart = cartCtx.cart;
         if (pv.ok) { capturePreview(pv.data); const total = inr(Number(pv.data.total_inr)); say(inUserLanguage(userText, `Here is your order summary (${total}). Nothing is ordered yet — reply "yes" to place it.`, `Yeh rahi aapki order summary (${total}). Abhi kuch order nahi hua; place karne ke liye "haan" bolo.`, `यह रहा आपके ऑर्डर का सारांश (${total})। अभी कुछ ऑर्डर नहीं हुआ; ऑर्डर करने के लिए "हाँ" बोलें।`)); }
@@ -372,6 +389,29 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         return await finish();
       }
 
+      // Fully specified open-ended requests can use the server's ranking even when model quota runs out.
+      const meal = emptyCart && !looksLikeJailbreak(userText) ? delegatedMeal(userText) : null;
+      if (meal) {
+        route = "order";
+        state.constraints = mergeConstraints({ extraAllergens: state.constraints.extraAllergens, diet: state.constraints.diet }, meal);
+        restatedBudget = true;
+        sink({ type: "route", route, constraints: state.constraints });
+        const result = await exec("search_restaurants", { limit: 1 });
+        if (!result.ok) {
+          say(result.error.message);
+          return await finish();
+        }
+        const matches = result.data.results as { dishes: { dish_id: string; eta_minutes: number | null }[] }[];
+        const pick = matches[0]?.dishes[0];
+        if (!pick) {
+          say(inUserLanguage(userText, "No dish fits all those limits. Which preference would you like to change?", "In sharton mein koi dish nahi mili. Kaunsi preference badalni hai?", "इन शर्तों में कोई डिश नहीं मिली। कौन सी पसंद बदलनी है?"));
+          return await finish();
+        }
+        pickedIds = [pick.dish_id];
+        await addPicked(pick.dish_id, 1, userText);
+        return await finish();
+      }
+
       // ============ router (Groq, structured output) ============
       const history = await recentHistory(8);
       let r: RouterOut;
@@ -394,9 +434,25 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (r.constraints.query) r.constraints.query = toMenuWords(r.constraints.query);
       if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
       if (r.reset_constraints) state.constraints = { diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens };
-      state.constraints = mergeConstraints(state.constraints, routerToConstraints(r));
-      const stated = routerToConstraints(r).maxTotalInr;
-      restatedBudget = stated !== undefined && userText.replace(/(\d),(?=\d)/g, "$1").includes(String(stated));
+      const parsed = routerToConstraints(r);
+      const explicit = statedLimits(userText);
+      if (explicit.price === 0) {
+        route = "clarify";
+        say("What positive budget should I use for this order?");
+        return await finish();
+      }
+      if (explicit.price !== undefined && ["order", "modify_cart", "browse", "clarify"].includes(route)) {
+        if (explicit.perDish || (route === "browse" && r.budget_is_total === false)) {
+          parsed.maxPriceInr = Math.min(parsed.maxPriceInr ?? Infinity, explicit.price);
+        } else {
+          parsed.maxTotalInr = Math.min(parsed.maxTotalInr ?? Infinity, explicit.price);
+          restatedBudget = true;
+        }
+      }
+      parsed.extraAllergens = [...new Set([...(parsed.extraAllergens ?? []), ...explicit.allergies])];
+      if (!restatedBudget && parsed.maxTotalInr !== undefined && state.constraints.maxTotalInr !== undefined)
+        parsed.maxTotalInr = Math.min(parsed.maxTotalInr, state.constraints.maxTotalInr);
+      state.constraints = mergeConstraints(state.constraints, parsed);
       seedNumbers();
       sink({ type: "route", route, constraints: state.constraints, ...(routerDegraded ? { degraded: "router_fallback" as const } : {}) });
 
@@ -556,6 +612,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     function capturePreview(d: Record<string, unknown>) {
       lastPreview = d;
       state.pending = {
+        reviewTurnId: turnId,
         confirmationId: String(d.confirmation_id), cartVersion: Number(d.cart_version), totalInr: Number(d.total_inr),
         requires: (d.requires_acknowledgement as string[]) ?? [], expiresAt: String(d.expires_at), stage: "preview",
       };
@@ -568,7 +625,8 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     async function handleApproval() {
       const p = state.pending!;
       if (p.requires.length && p.stage === "preview") {
-        state.pending = { ...p, stage: "ack" };
+        state.pending = { ...p, stage: "ack", reviewTurnId: turnId };
+        sink({ type: "confirm_again", total_inr: p.totalInr });
         const why = [p.requires.includes("high_value") ? "above ₹2,000" : null, p.requires.includes("default_budget") ? "over your default budget" : null].filter(Boolean).join(" and ");
         if (/[\u0900-\u097f]/.test(userText)) { say(`इस ऑर्डर का कुल ${inr(p.totalInr)} है, जो सामान्य सीमा से ऊपर है, इसलिए एक और पुष्टि चाहिए। यही ऑर्डर करने के लिए फिर से "हाँ" बोलें, या बताइए क्या बदलना है।`); return; }
         if (isHinglish(userText)) { say(`Is order ka total ${inr(p.totalInr)} hai, jo ${why} hai. Isliye ek aur confirmation chahiye. Exactly yahi order place karne ke liye phir se "haan" bolo (ya Approve dabao), ya batao kya badalna hai.`); return; }
@@ -597,7 +655,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
         if (pv.ok) { capturePreview(pv.data); say(`Your earlier preview ${code === "CONFIRMATION_EXPIRED" ? "expired" : "was out of date"}, so I've prepared a fresh summary. Nothing has been ordered yet — please review it and reply "yes" to place it.`); return; }
         say(`I couldn't refresh the preview: ${pv.error.message} Nothing was ordered.`); return;
       }
-      if (code === "ACKNOWLEDGEMENT_REQUIRED") { state.pending = { ...p, stage: "ack" }; say("I need your explicit confirmation of the higher total first. Reply \"yes\" again to place exactly this order."); return; }
+      if (code === "ACKNOWLEDGEMENT_REQUIRED") { state.pending = { ...p, stage: "ack", reviewTurnId: turnId }; say("I need your explicit confirmation of the higher total first. Reply \"yes\" again to place exactly this order."); return; }
       state.pending = null;
       say(`I couldn't place the order: ${r.error.message} Nothing was charged or ordered, and your cart is preserved.`);
     }
@@ -623,7 +681,7 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     /** The one question for a cart from another restaurant, always server-written: no model wording, no internal ids. */
     function askReplace(dishId: string, quantity: number, said: string): string {
       const d = state.seenDishes[dishId]!;
-      state.swap = { dishId, quantity, said };
+      state.swap = { dishId, quantity, said, cartVersion: Number(cartCtx.cart.version) };
       const from = (cartCtx.cart as { restaurant: { name: string } }).restaurant.name, to = state.seenRestaurants[d.restaurantId] ?? "";
       return inUserLanguage(said,
         `Your cart has items from ${from}, and one order can only come from one restaurant. Should I empty it and add ${d.name} from ${to}? Reply "yes" or "no". Nothing has changed yet.`,
@@ -632,10 +690,12 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
     }
 
     /** Add the dish the user picked from the list and prepare its summary; every safety rule still runs inside the tools. */
-    async function addPicked(dishId: string, quantity: number, said: string) {
+    async function addPicked(dishId: string, quantity: number, said: string, switchVersion?: number) {
       const d = state.seenDishes[dishId]!;
-      if (otherRestaurant(dishId)) { lastCart = cartCtx.cart; say(askReplace(dishId, quantity, said)); return; }
-      const added = await exec("add_to_cart", { dish_id: dishId, quantity });
+      if (switchVersion === undefined && otherRestaurant(dishId)) { lastCart = cartCtx.cart; say(askReplace(dishId, quantity, said)); return; }
+      const added = switchVersion === undefined
+        ? await exec("add_to_cart", { dish_id: dishId, quantity })
+        : await exec("switch_restaurant", { dish_id: dishId, quantity, expected_version: switchVersion });
       if (!added.ok) { say(`${inUserLanguage(said, "I couldn't add", "Add nahi ho paya:", "जोड़ नहीं पाया:")} ${d.name}. ${added.error.message}`); return; }
       const pv = await exec("preview_order", {});
       const c = await exec("view_cart", {}, true); if (c.ok) lastCart = c.data;
@@ -793,14 +853,14 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
   }
 }
 
-const CAP_TOOLS = new Set(["add_to_cart", "preview_order", "update_cart_item", "replace_cart_item"]);
+const CAP_TOOLS = new Set(["add_to_cart", "preview_order", "update_cart_item", "replace_cart_item", "switch_restaurant"]);
 
 /** Deterministic parameter overrides: user-stated constraints are re-applied no matter what the model passes. */
 export function applyConstraintOverrides(tool: string, args: Record<string, unknown>, c: Constraints): Record<string, unknown> {
   const a = { ...args };
   const minOf = (x: unknown, y?: number) => (typeof x === "number" && y !== undefined ? Math.min(x, y) : typeof x === "number" ? x : y);
   if (tool === "search_restaurants") {
-    const mp = minOf(a.max_price ?? a.max_price_inr, c.maxPriceInr); if (mp !== undefined) { a.max_price = mp; delete a.max_price_inr; }
+    const mp = minOf(minOf(a.max_price ?? a.max_price_inr, c.maxPriceInr), c.maxTotalInr); if (mp !== undefined) { a.max_price = mp; delete a.max_price_inr; }
     const eta = minOf(a.max_eta_minutes, c.maxEtaMinutes); if (eta !== undefined) a.max_eta_minutes = eta;
     if (c.minSpice !== undefined) a.min_spice = Math.max(Number(a.min_spice ?? 0), c.minSpice);
     if (c.maxSpice !== undefined) a.max_spice = Math.min(Number(a.max_spice ?? 5), c.maxSpice);
@@ -808,6 +868,8 @@ export function applyConstraintOverrides(tool: string, args: Record<string, unkn
     if (c.diet) a.diet = c.diet;
   }
   if (CAP_TOOLS.has(tool)) {
+    const eta = minOf(a.max_eta_minutes, c.maxEtaMinutes);
+    if (eta !== undefined) a.max_eta_minutes = eta;
     if (c.diet) a.diet = c.diet;
     if (c.extraAllergens.length) a.exclude_allergens = c.extraAllergens;
     const cap = minOf(a.max_total_inr, c.maxTotalInr); if (cap !== undefined) a.max_total_inr = cap;

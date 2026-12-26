@@ -1,8 +1,8 @@
-import { expect, expectNoSeriousA11y, signUp, test } from "./fixtures";
+import { expect, expectNoSeriousA11y, signUp, test, tool } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /**
- * UI tests for the Genie chat. The model is NOT called: /api/genie/chat is fulfilled with a scripted event stream that has the exact shape
+ * The scripted UI tests use an event stream that has the exact shape
  * of apps/api/src/agent/genie.ts (GenieEvent). That proves rendering, approval gating, stream-failure handling and a11y; the agent's
  * behaviour itself is covered by the API eval harness, not here.
  */
@@ -79,7 +79,7 @@ test.describe("Genie chat UI (scripted stream)", () => {
     await prev.getByRole("button", { name: /Approve/ }).click();
     await expect(page.getByRole("region", { name: "Order placed" })).toContainText("Order placed (simulated)");
     await expect(page.getByRole("link", { name: "Track this order" })).toHaveAttribute("href", "/orders/ord_test123456");
-    expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", action: "approve" });
+    expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", action: "approve", review_turn_id: "t1" });
     await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0); // stale preview can no longer be approved
   });
 
@@ -176,7 +176,33 @@ async function fakeSpeech(page: Page, heard: string[]) {
 }
 
 test.describe("Genie voice ordering", () => {
-  test("speaks the order in Hinglish, hears the summary read back, and approves by voice", async ({ page, context }) => {
+  test("real Genie and MCP: speak, adjust, approve twice and track the order in chat", async ({ page, context }) => {
+    await signUp(context, { diet: "veg", allergens: ["peanut"], budget: 1 });
+    await fakeSpeech(page, ["kuch teekha mangao 1500 ke andar bina moongphali"]);
+    await page.goto("/genie");
+    await page.getByRole("button", { name: "Speak your order" }).click();
+    const summary = page.getByRole("region", { name: "Order summary awaiting your approval" }).last();
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText("peanut");
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken.length)).toBe(1);
+    const before = await tool<{ items: { quantity: number; allergens: string[]; spice_level: number }[]; total_inr: number }>(context, "view_cart");
+    expect(before.body.items[0]!.allergens).not.toContain("peanut");
+    expect(before.body.items[0]!.spice_level).toBeGreaterThanOrEqual(3);
+    expect(before.body.total_inr).toBeLessThanOrEqual(750);
+    await page.getByLabel("Message Genie").fill("make it two");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(summary).toContainText("2 ×");
+    await summary.getByRole("button", { name: /Approve/ }).click();
+    const confirm = page.getByRole("button", { name: /Confirm ₹.* and place order/ });
+    await expect(confirm).toBeVisible();
+    expect((await tool<{ orders: unknown[] }>(context, "list_orders")).body.orders).toEqual([]);
+    await confirm.click();
+    const order = page.getByRole("region", { name: "Order placed" });
+    await expect(order).toBeVisible();
+    await expect(order).toContainText("delivered", { timeout: 60_000 });
+    expect((await tool<{ orders: unknown[] }>(context, "list_orders")).body.orders).toHaveLength(1);
+  });
+  test("speaks the order in Hinglish, hears the summary and approves by voice against that turn", async ({ page, context }) => {
     await signUp(context, { diet: "veg", allergens: ["peanut"], budget: 1000 });
     await fakeSpeech(page, ["kuch teekha mangao 300 ke andar", "haan"]);
     const seen = await mockGenie(page, [turn1, turn2]);
@@ -185,12 +211,12 @@ test.describe("Genie voice ordering", () => {
     await expect(page.getByRole("region", { name: "Order summary awaiting your approval" })).toBeVisible();
     expect(seen[0]!.body).toEqual({ message: "kuch teekha mangao 300 ke andar" });
     const spoken = () => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken);
-    await expect.poll(spoken).toEqual([expect.stringContaining("1 Test Paneer Tikka, from Test Kitchen. Total 240 rupees. Say yes to place the order")]);
+    await expect.poll(spoken).toEqual([expect.stringContaining("1 Test Paneer Tikka, from Test Kitchen. Total 240 rupees. Review the summary")]);
     await expectNoSeriousA11y(page, "genie voice");
     await page.getByLabel("Speak in").selectOption("hi-IN");
     await page.getByRole("button", { name: "Speak your order" }).click();
     await expect(page.getByRole("region", { name: "Order placed" })).toBeVisible();
-    expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", message: "haan" }); // the server's approval gate decides, not the browser
+    expect(seen[1]!.body).toEqual({ conversation_id: "conv_test1", message: "haan", review_turn_id: "t1" });
     expect(await page.evaluate(() => (window as unknown as { __langs: string[] }).__langs)).toEqual(["en-IN", "hi-IN"]);
   });
 });

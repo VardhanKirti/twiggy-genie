@@ -185,6 +185,17 @@ describe("MCP argument handling", () => {
 });
 
 describe("a refused call keeps its limits", () => {
+  it("respects an omitted allergy and delivery limit in discovery and menus", async () => {
+    const c = await client((await token({ diet: "nonveg", city: "Bengaluru" })).body.token!);
+    const refused = await call(c, "add_to_cart", { dish_id: "D0001", max_eta_minutes: 1, exclude_allergens: ["peanut"] });
+    expect(refused.isError).toBe(true);
+    const search = await call(c, "search_restaurants");
+    expect(search.structuredContent!.results).toEqual([]);
+    expect(search.structuredContent!.applied_constraints.allergens).toContain("peanut");
+    const menu = await call(c, "get_menu", { restaurant_id: "R001" });
+    expect(menu.structuredContent!.menu.every((d: { orderable: boolean }) => !d.orderable)).toBe(true);
+    await c.close();
+  });
   it("an add refused for budget cannot be repeated without the budget", async () => {
     const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
     const first = await call(c, "add_to_cart", { dish_id: "D0001", max_total_inr: 100 });

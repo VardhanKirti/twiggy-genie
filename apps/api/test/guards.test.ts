@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { addUserNumbers, approvalFor, claimCheck, emptyFacts, groundCheck, harvestFacts, isPureApproval, isPureDecline, pairCheck, needsReferenceClarification } from "../src/agent/guards.js";
+import { delegatedMeal, statedLimits } from "../src/agent/guards.js";
+
+describe("limits independently extracted from user words", () => {
+  it.each(["order 2 something spicy under 300", "order something vegan under 300", "order something spicy under 300 for two", "order something not spicy under ₹250", "order something spicy under ₹200.50"])("defers unparsed constraints to the router: %s", message => {
+    expect(delegatedMeal(message)).toBeNull();
+  });
+  it.each([
+    ["order under ₹300. Arrives within 30 minutes", 300],
+    ["300 ke andar, 2 plates", 300],
+    ["budget is Rs. 1,250.50", 1250.5],
+    ["within 25 min, please", undefined],
+    ["under 300 and below 200", 200],
+  ] as const)("%s", (text, price) => expect(statedLimits(text).price).toBe(price));
+  it("detects exclusions even when the router misses them", () => {
+    expect(statedLimits("no peanuts, no dairy and no gluten").allergies).toEqual(["peanut", "dairy", "gluten"]);
+    expect(statedLimits("bina moongphali").allergies).toEqual(["peanut"]);
+    expect(statedLimits("allergic to sesame").allergies).toEqual(["sesame"]);
+  });
+});
 import { mergeConstraints, newState, type GenieState } from "../src/agent/state.js";
 
 const now = new Date("2026-01-01T12:00:00Z");

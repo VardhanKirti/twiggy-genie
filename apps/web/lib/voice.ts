@@ -92,13 +92,15 @@ const letters: Record<string, string> = {
 };
 const vowels: Record<string, string> = { "ा":"aa", "ि":"i", "ी":"ee", "ु":"u", "ू":"oo", "ृ":"ri", "े":"e", "ै":"ai", "ो":"o", "ौ":"au", "्":"" };
 function romanHindi(text: string) {
-  return text.normalize("NFD").replace(/[क-ह]़?([ािीुूृेैोौ्]?)/gu, (syllable: string, mark: string, index: number, source: string) => {
-    const tail = source.slice(index + syllable.length);
-    const next = tail.charAt(0);
-    const medial = /[अ-औािीुूृेैोौ]/.test(source.charAt(index - 1)) && /^[क-ह][ािीुूृेैोौ]/.test(tail);
+  return text.normalize("NFD").replace(/[क-ह]़?/gu, (syllable: string, index: number, source: string) => {
+    const nextIndex = index + syllable.length;
+    const next = source.charAt(nextIndex);
+    const previous = source.charAt(index - 1);
+    const medial = (/[अ-औ]/.test(previous) || !!vowels[previous]) && /[क-ह]/.test(next) && !!vowels[source.charAt(nextIndex + 1)];
     const consonant = syllable.charAt(0);
-    return (letters[consonant] ?? consonant) + (mark ? vowels[mark] ?? "" : !medial && /[\u0900-\u0963]/.test(next) ? "a" : "");
-  }).replace(/[\u0900-\u097f]/g, ch => letters[ch] ?? (/[०-९]/.test(ch) ? String(ch.charCodeAt(0) - 0x966) : ""));
+    const implicit = !(next in vowels) && !medial && /[\u0900-\u0963]/.test(next) ? "a" : "";
+    return (letters[consonant] ?? consonant) + implicit;
+  }).replace(/[\u0900-\u097f]/g, ch => vowels[ch] ?? letters[ch] ?? (/[०-९]/.test(ch) ? String(ch.charCodeAt(0) - 0x966) : ""));
 }
 
 let playback = 0;

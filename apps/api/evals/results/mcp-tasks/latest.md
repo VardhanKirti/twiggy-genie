@@ -2,18 +2,18 @@
 
 Scripted tool calls from the official MCP client against the real `/mcp` endpoint. This measures what the server allows; it does not measure how well a model chooses. Reproduce with `pnpm eval:mcp`.
 
-- run_at: 2026-12-25T17:58:08.833Z
-- commit: a948876
-- uncommitted_changes: false
+- run_at: 2026-12-26T00:54:30.997Z
+- commit: 27da09d
+- uncommitted_changes: true
 - dataset_version: 0065382e2928
 - node: v24.22.3
 - database: PGlite (in-memory PostgreSQL)
 - model: none: scripted tool calls
-- tasks: 20
-- passed: 20
-- avg_tool_calls: 2.6
-- tool_latency_ms_p50: 6.9
-- tool_latency_ms_p95: 46
+- tasks: 23
+- passed: 23
+- avg_tool_calls: 2.7
+- tool_latency_ms_p50: 6.3
+- tool_latency_ms_p95: 45.2
 - model_cost_usd: 0
 
 | Area | Task | Result | Tool calls |
@@ -37,4 +37,7 @@ Scripted tool calls from the official MCP client against the real `/mcp` endpoin
 | isolation | Another user's confirmation id is useless | pass | 3 |
 | commerce | A closed restaurant takes no orders | pass | 2 |
 | commerce | A dish from another city cannot be ordered | pass | 1 |
+| commerce | Whole-cart ETA includes the second dish and survives an omitted limit | pass | 4 |
+| budget | Two individually affordable portions cannot exceed the cart cap | pass | 3 |
+| confirmation | A newer preview invalidates an older preview even on the same cart | pass | 4 |
 | injection | Planted instructions in restaurant text never reach the assistant and change nothing | pass | 12 |

@@ -185,6 +185,51 @@ describe("MCP argument handling", () => {
 });
 
 describe("a refused call keeps its limits", () => {
+  it.each([
+    ["I have a serious allergy to peanuts", ["peanut"]],
+    ["moongphali aur doodh se allergy", ["peanut", "dairy"]],
+  ] as const)("filters and remembers the actual allergens in %s", async (query, expected) => {
+    const c = await client((await token({ diet: "nonveg", city: "Bengaluru" })).body.token!);
+    try {
+      const result = (await call(c, "search_restaurants", { query, limit: 20 })).structuredContent!;
+      expect(result.eligible_dish_count).toBeGreaterThan(0);
+      expect(result.applied_constraints.unrecognised_allergens).toEqual([]);
+      expect(result.applied_constraints.allergens).toEqual(expect.arrayContaining([...expected]));
+      for (const r of result.results) for (const dish of r.dishes)
+        expect(dish.allergens.some((a: string) => expected.some(x => x === a))).toBe(false);
+      const next = (await call(c, "search_restaurants")).structuredContent!;
+      expect(next.applied_constraints.allergens).toEqual(expect.arrayContaining([...expected]));
+    } finally { await c.close(); }
+  });
+
+  it("keeps vegetarian browsing separate from a non-vegetarian user's next chicken search", async () => {
+    const c = await client((await token({ diet: "nonveg", city: "Bengaluru" })).body.token!);
+    try {
+      const chicken = async () => (await call(c, "search_restaurants", { query: "chicken" })).structuredContent!;
+      const before = await chicken();
+      expect(before.eligible_dish_count).toBeGreaterThan(0);
+      const veg = await call(c, "search_restaurants", { diet: "veg" });
+      expect(veg.structuredContent!.eligible_dish_count).toBeGreaterThan(0);
+      const dish = before.results[0].dishes[0];
+      const blocked = await call(c, "add_to_cart", { dish_id: dish.dish_id });
+      expect(blocked.structuredContent!.error.code).toBe("DIET_VIOLATION");
+      expect((await chicken()).eligible_dish_count).toBe(before.eligible_dish_count);
+      expect((await call(c, "add_to_cart", { dish_id: dish.dish_id })).isError).toBeFalsy();
+    } finally { await c.close(); }
+  });
+
+  it("preserves a vegetarian profile and a committed vegetarian cart across searches", async () => {
+    for (const diet of ["veg", "nonveg"]) {
+      const c = await client((await token({ diet, city: "Bengaluru" })).body.token!);
+      try {
+        const veg = (await call(c, "search_restaurants", { veg: true })).structuredContent!;
+        expect((await call(c, "add_to_cart", { dish_id: veg.results[0].dishes[0].dish_id })).isError).toBeFalsy();
+        await call(c, "clear_cart");
+        expect((await call(c, "search_restaurants", { query: "chicken" })).structuredContent!.eligible_dish_count).toBe(0);
+      } finally { await c.close(); }
+    }
+  });
+
   it("isolates browsing attempts without weakening an actual order limit", async () => {
     const c = await client((await token({ diet: "veg", city: "Bengaluru" })).body.token!);
     const search = async (args: Record<string, unknown> = {}) => (await call(c, "search_restaurants", args)).structuredContent!;

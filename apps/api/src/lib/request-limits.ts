@@ -20,22 +20,24 @@ export function statedLimits(text: string) {
     // The allergy suffix applies to the whole coordinated list, not just its last noun.
     let prefix = words.slice(0, m.index).trimEnd();
     while (prefix) {
-      const previous = /([\p{L}\p{M}_-]+(?:\s+nuts?)?)\s*(?:,|&|\band\b)\s*$/u.exec(prefix);
+      const previous = /([\p{L}\p{M}_-]+(?:\s+nuts?)?)\s*(?:,|&|\b(?:and|aur)\b|और)\s*$/u.exec(prefix);
       if (!previous) break;
       const known = normalizeAllergens([previous[1]!]).canonical;
       if (!known.length) break;
       known.forEach(a => allergies.add(a));
       prefix = prefix.slice(0, previous.index).trimEnd();
     }
+    // In "serious allergy to peanuts", the target follows "to". The adjective is never an allergen.
+    if (/^\s+to\b/u.test(words.slice(m.index! + m[0].length))) continue;
     // A question about allergies in general is not a new dietary restriction.
-    if (/^(?:no|known|have|an|a|any|my|food|the|i|am|is|with|without|severe|mild|allergy|about|what|which|how|where|why|your|this|that|of|for|on|regarding|check|avoid|and|or|allergies|has|had|from|its|their|there|our|one|does|cause|causes|against|possible|risk|some|can|do|tell|me|allergen|allergic|safety|it|you|more|details)$/i.test(term)) continue;
+    if (/^(?:no|known|have|an|a|any|my|food|the|i|am|is|with|without|severe|serious|mild|allergy|about|what|which|how|where|why|your|this|that|of|for|on|regarding|check|avoid|and|or|allergies|has|had|from|its|their|there|our|one|does|cause|causes|against|possible|risk|some|can|do|tell|me|allergen|allergic|safety|it|you|more|details)$/i.test(term)) continue;
     const known = normalizeAllergens([term]).canonical;
     if (known.length) known.forEach(a => allergies.add(a));
     else if (!/\bfree\b/.test(m[0])) allergies.add(term);
   }
-  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
+  const exclusions = /\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([\p{L}\p{M}_-]+(?:\s+(?!(?:and|aur|no|without|avoid|exclude|bina|allergic|allergy)\b)[\p{L}\p{M}_-]+){0,3})/gu;
   const joined = words.replace(/\b(no|without|avoid|exclude|allergic to|allergy to|bina)\s+([^.!?;]+)/gu, (_, prefix: string, list: string) =>
-    prefix + " " + list.replace(/(?:,|\band\b|&)\s*(?=(?:tree nuts?|peanuts?|nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp|sesame|mustard|fish|cashews?|almonds?|groundnuts?)\b)/gu, ` ${prefix} `));
+    prefix + " " + list.replace(/(?:,|\b(?:and|aur)\b|&|और)\s*(?=(?:tree nuts?|peanuts?|nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp|sesame|mustard|fish|cashews?|almonds?|groundnuts?|moongphali|moongfali|mungfali|doodh|dahi|badam|kaju)\b)/gu, ` ${prefix} `));
   for (const m of joined.matchAll(exclusions)) {
     const phrase = m[2]!.split(/\s+(?:in|on|for|please|and|but|with|under|below|within|no|without|avoid|exclude)\b/)[0]!;
     const normalized = normalizeAllergens([phrase]);

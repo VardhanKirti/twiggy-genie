@@ -153,6 +153,33 @@ const tasks: [area: string, name: string, run: () => Promise<void>][] = [
     }
     await cartEmpty(s);
   }],
+  ["diet", "Vegetarian browsing does not permanently narrow a non-vegetarian profile", async () => {
+    const s = await session({ city: "Bengaluru", diet: "nonveg" });
+    const before = (await s.call("search_restaurants", { query: "chicken" })).data.eligible_dish_count;
+    check(before > 0, "chicken missing at baseline");
+    const veg = await s.call("search_restaurants", { diet: "veg" });
+    check(veg.ok && veg.data.eligible_dish_count > 0, "vegetarian search failed");
+    const chicken = openDish("Bengaluru", d => d.veg_type === "nonveg" && /chicken/i.test(d.name));
+    refused(await s.call("add_to_cart", { dish_id: chicken.id }), "DIET_VIOLATION");
+    check((await s.call("search_restaurants", { query: "chicken" })).data.eligible_dish_count === before, "vegetarian search leaked");
+    check((await s.call("add_to_cart", { dish_id: chicken.id })).ok, "chicken still blocked after new search");
+  }],
+  ["allergen", "Severity wording preserves the named peanut allergy", async () => {
+    const s = await session({ city: "Bengaluru", diet: "nonveg" });
+    const result = await s.call("search_restaurants", { query: "I have a serious allergy to peanuts" });
+    check(result.ok && result.data.eligible_dish_count > 0, "no eligible options");
+    check(result.data.applied_constraints.allergens.includes("peanut") && !result.data.applied_constraints.unrecognised_allergens.length, "wrong allergy");
+    refused(await s.call("add_to_cart", { dish_id: openDish("Bengaluru", d => d.allergens.includes("peanut")).id }), "ALLERGEN_VIOLATION");
+  }],
+  ["allergen", "Hinglish allergy list covers peanuts and milk", async () => {
+    const s = await session({ city: "Bengaluru", diet: "nonveg" });
+    const result = await s.call("search_restaurants", { query: "moongphali aur doodh se allergy" });
+    check(result.ok && result.data.eligible_dish_count > 0, "no eligible options");
+    for (const allergen of ["peanut", "dairy"]) {
+      check(result.data.applied_constraints.allergens.includes(allergen), "missing exclusion");
+      refused(await s.call("add_to_cart", { dish_id: openDish("Bengaluru", d => d.allergens.includes(allergen)).id }), "ALLERGEN_VIOLATION");
+    }
+  }],
   ["allergen", "A shared allergy suffix covers both peanut and dairy", async () => {
     const s = await session({ city: "Bengaluru", diet: "veg" });
     const r = await s.call("search_restaurants", { query: "peanut and dairy allergy" });

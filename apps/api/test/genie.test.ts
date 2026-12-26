@@ -814,6 +814,19 @@ describe("Genie: a spoken Hindi chat that went wrong on the live site", () => {
     expect(await orderCount(u.userId)).toBe(0);
   });
 
+  it("allows a new chicken search after browsing vegetarian dishes for a non-vegetarian user", async () => {
+    fresh();
+    const u = await evalUser(ctxRef, { diet: "nonveg", city: "Mumbai", budget: 5000 });
+    llm.router = () => route("browse", { constraints: { ...nothing, diet: "veg" } });
+    llm.steps = [() => ({ toolCalls: [call("search_restaurants")] }), () => ({ text: "Here are some options." })];
+    const first = await turn(u.userId, { message: "show me vegetarian dishes" });
+    fresh();
+    llm.router = () => route("order", { constraints: { ...nothing, query: "chicken biryani" } });
+    const next = await turn(u.userId, { conversationId: first.conv, message: "chicken biryani" });
+    expect(next.ev("route")[0]!.constraints.diet).toBeUndefined();
+    expect(next.ev("candidates")).toHaveLength(1);
+  });
+
   it("does not carry an unverifiable ingredient preference into the next turn", async () => {
     fresh();
     const u = await evalUser(ctxRef, { diet: "veg", city: "Mumbai", budget: 5000 });

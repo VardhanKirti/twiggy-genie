@@ -330,6 +330,11 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
           "मेन्यू में इस सामग्री की जानकारी नहीं है। मैंने कुछ नहीं जोड़ा है। आप और क्या चाहेंगे?"));
         return await finish();
       }
+      if (state.browsingDiet && !explicit.diet && foodWords(userText).length && !state.pending) {
+        delete state.constraints.diet;
+        state.browsingDiet = false;
+      }
+      const priorDiet = state.constraints.diet;
       if (explicit.maxEtaMinutes !== undefined) state.constraints.maxEtaMinutes = explicit.maxEtaMinutes;
       if (explicit.price && explicit.perDish) state.constraints.maxPriceInr = explicit.price;
       if (explicit.price && !explicit.perDish && /\b(?:budget|total|whole|altogether)\b|कुल|बजट/i.test(userText)) {
@@ -551,6 +556,9 @@ async function runTurnInner(deps: GenieDeps, userId: string, input: TurnInput, e
       if (r.route === "browse" && !/\b(total|whole|altogether|budget|kul)\b|कुल|पूरा/i.test(userText)) r.budget_is_total = false;
       route = r.route;
       if (r.constraints.query) r.constraints.query = toMenuWords(r.constraints.query);
+      if (route === "browse" && !priorDiet && (explicit.diet || r.constraints.diet)) {
+        state.browsingDiet = !/\b(?:i am|i'm|i'm a|my diet|i only eat|i eat only|i follow|we are|main|mai)\b|मैं|मेरा आहार/iu.test(userText);
+      }
       if (r.constraints.diet === "eggetarian" && !saysEggetarian(userText)) r.constraints.diet = null;
       if (r.reset_constraints) state.constraints = {
         diet: state.constraints.diet, extraAllergens: state.constraints.extraAllergens,

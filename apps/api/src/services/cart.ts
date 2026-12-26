@@ -83,7 +83,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
     request_limits: {
       max_price_inr: safety.maxPricePaise == null ? null : safety.maxPricePaise / 100,
       max_eta_minutes: safety.maxEtaMinutes ?? null,
-      diet: cart?.requestSafety.diet && stricterDiet(profile.diet as Diet, cart.requestSafety.diet) !== profile.diet ? cart.requestSafety.diet : null,
+      diet: safety.diet && stricterDiet(profile.diet as Diet, safety.diet) !== profile.diet ? safety.diet : null,
       exclude_allergens: [...(safety.extraAllergens ?? [])],
     },
     eta,
@@ -93,7 +93,7 @@ export async function viewCart(db: Db | Tx, userId: string) {
   };
 }
 
-/** Search price and ETA are provisional. The next search replaces them, while real cart limits survive. */
+/** Search diet, price and ETA are provisional. The next search replaces them, while real cart limits survive. */
 export async function rememberSearch(ctx: Ctx, userId: string, opts: CartRequest, hasResults: boolean, ingredients: string[] = []) {
   await ctx.db.transaction(async tx => {
     const hasLimits = opts.maxPricePaise !== undefined || opts.maxEtaMinutes !== undefined ||
@@ -104,11 +104,11 @@ export async function rememberSearch(ctx: Ctx, userId: string, opts: CartRequest
     }
     const cart = await ensureCart(tx, userId);
     // The most recent search constrains a direct add, even if it found nothing. A new search supersedes it.
-    const search = opts.maxPricePaise !== undefined || opts.maxEtaMinutes !== undefined || ingredients.length
-      ? { maxPricePaise: opts.maxPricePaise, maxEtaMinutes: opts.maxEtaMinutes, ...(ingredients.length ? { extraAllergens: ingredients } : {}) }
+    const search = opts.maxPricePaise !== undefined || opts.maxEtaMinutes !== undefined || opts.diet || ingredients.length
+      ? { diet: opts.diet, maxPricePaise: opts.maxPricePaise, maxEtaMinutes: opts.maxEtaMinutes, ...(ingredients.length ? { extraAllergens: ingredients } : {}) }
       : undefined;
     const requestSafety = tightenRequest(cart.requestSafety, {
-      extraAllergens: opts.extraAllergens, diet: hasResults ? opts.diet : undefined,
+      extraAllergens: opts.extraAllergens,
       maxPricePaise: hasResults && opts.replaceMaxPrice ? opts.maxPricePaise : undefined,
       maxEtaMinutes: hasResults && opts.replaceMaxEta ? opts.maxEtaMinutes : undefined,
       replaceMaxPrice: opts.replaceMaxPrice, replaceMaxEta: opts.replaceMaxEta,

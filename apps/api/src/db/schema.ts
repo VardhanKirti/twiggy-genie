@@ -109,7 +109,7 @@ export const carts = pgTable("carts", {
   restaurantId: text("restaurant_id").references(() => restaurants.id),
   version: integer("version").notNull().default(1),
   groupId: text("checkout_group_id"),
-  requestSafety: jsonb("request_safety").$type<import("@twiggy/core").RequestConstraints & { search?: Pick<import("@twiggy/core").RequestConstraints, "maxPricePaise" | "maxEtaMinutes" | "extraAllergens"> }>().notNull().default({}),
+  requestSafety: jsonb("request_safety").$type<import("@twiggy/core").RequestConstraints & { search?: Pick<import("@twiggy/core").RequestConstraints, "maxPricePaise" | "maxEtaMinutes" | "extraAllergens" | "diet"> }>().notNull().default({}),
   maxTotalPaise: integer("max_total_paise"), // explicit request budget (hard cap)
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });

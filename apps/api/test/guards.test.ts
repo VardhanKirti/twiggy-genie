@@ -17,6 +17,10 @@ describe("limits independently extracted from user words", () => {
   ] as const)("%s", (text, price) => expect(statedLimits(text).price).toBe(price));
   it("detects exclusions even when the router misses them", () => {
     for (const [text, expected] of [
+      ["I have a serious allergy to peanuts", ["peanut"]],
+      ["I have a severe allergy to peanuts", ["peanut"]],
+      ["moongphali aur doodh se allergy", ["peanut", "dairy"]],
+      ["no moongphali aur doodh", ["peanut", "dairy"]],
       ["I have a peanut allergy", ["peanut"]], ["nut allergy", ["peanut", "tree_nut"]],
       ["dairy se allergy hai", ["dairy"]], ["मुझे मूंगफली से एलर्जी है", ["peanut"]],
       ["lactose intolerant", ["dairy"]], ["nut free", ["peanut", "tree_nut"]],

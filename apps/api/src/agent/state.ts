@@ -25,6 +25,8 @@ export type Pending = z.infer<typeof PendingSchema>;
 
 export const StateSchema = z.object({
   constraints: ConstraintsSchema.default({ extraAllergens: [] }),
+  /** A one-off browsing preference can be replaced by a different search, unlike a declared diet. */
+  browsingDiet: z.boolean().default(false),
   /** Grounding facts: every dish/restaurant the agent has actually been shown by a tool. */
   seenDishes: z.record(z.string(), z.object({ name: z.string(), restaurantId: z.string(), priceInr: z.number() })).default({}),
   seenRestaurants: z.record(z.string(), z.string()).default({}),

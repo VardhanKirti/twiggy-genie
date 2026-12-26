@@ -27,7 +27,7 @@ allergen, diet, consent, ownership or order state.
 
 ## Trade-offs
 
-- **Search limits and consent.** External MCP searches keep the latest price, ETA and unverifiable ingredient preferences separately from committed cart constraints. A new search replaces those browsing filters. Adding a dish or previewing commits the applicable limits. A change can invalidate an open preview. Browser searches return limits with their results and apply them on add. Genie keeps its own search context and applies it to cart operations. Raising a numeric threshold requires its replacement flag and a new value. The profile and accumulated allergy rules still apply.
+- **Search limits and consent.** External MCP searches keep the latest diet, price, ETA and unverifiable ingredient preferences separately from committed cart constraints. A new search replaces those browsing filters. Adding a dish or previewing commits the applicable limits. A change can invalidate an open preview. Browser searches return limits with their results and apply them on add. Genie keeps its own search context and applies it to cart operations. Raising a numeric threshold requires its replacement flag and a new value. The profile and accumulated allergy rules still apply.
 
 - **Consent over convenience.** Genie accepts whole-message affirmatives against a pending review. A question or hesitant emoji ends that approval exchange. Asking for a new summary takes another turn and prevents a later “yes” from acting on the earlier review.
 - **Sticky limits over implicit resets.** Emptying a cart keeps its exclusions, price ceilings and ETA. A restaurant switch cannot erase them. The signed-in web user can explicitly reset temporary limits with CSRF protection. MCP clients cannot call that operation.

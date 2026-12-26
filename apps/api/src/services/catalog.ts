@@ -55,8 +55,8 @@ export interface SearchParams {
 const tokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 /** Words that describe the meal or restate a filter the server already enforces; they are not dish/restaurant name text. */
-const QUERY_NOISE = new Set(["show", "find", "list", "display", "food", "foods", "meal", "meals", "dish", "dishes", "something", "anything", "some", "any", "a", "an", "the", "for", "me", "my", "please", "i", "want", "like", "need", "order", "get", "give", "lunch", "dinner", "breakfast", "snack", "snacks", "light", "nice", "good", "best", "tasty", "delicious", "jain", "veg", "vegetarian", "vegan", "nonveg", "non", "free", "no", "without", "avoid", "exclude", "allergy", "allergic", "intolerant", "im", "am", "that", "arrives", "arrive", "budget", "total", "altogether", "is", "delivered", "delivery", "within", "at", "only", "with", "and", "or", "of", "to", "in", "from", "under", "below", "cheap", "spicy", "hot", "mild"]);
-const ALLERGEN_WORDS: Record<string, string[]> = { gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], soy: ["soy"], soya: ["soy"], peanut: ["peanut"], peanuts: ["peanut"], nut: ["tree_nut", "peanut"], nuts: ["tree_nut", "peanut"], shellfish: ["shellfish"] };
+const QUERY_NOISE = new Set(["show", "find", "list", "display", "food", "foods", "meal", "meals", "dish", "dishes", "something", "anything", "some", "any", "a", "an", "the", "for", "me", "my", "please", "i", "want", "like", "need", "order", "get", "give", "lunch", "dinner", "breakfast", "snack", "snacks", "light", "nice", "good", "best", "tasty", "delicious", "jain", "veg", "vegetarian", "vegan", "nonveg", "non", "free", "no", "without", "avoid", "exclude", "allergy", "allergic", "intolerant", "im", "am", "that", "arrives", "arrive", "budget", "total", "altogether", "is", "delivered", "delivery", "within", "at", "only", "with", "and", "aur", "hai", "or", "of", "to", "in", "from", "under", "below", "cheap", "spicy", "hot", "mild"]);
+const ALLERGEN_WORDS: Record<string, string[]> = { moongphali: ["peanut"], moongfali: ["peanut"], mungfali: ["peanut"], doodh: ["dairy"], dahi: ["dairy"], gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], soy: ["soy"], soya: ["soy"], peanut: ["peanut"], peanuts: ["peanut"], nut: ["tree_nut", "peanut"], nuts: ["tree_nut", "peanut"], shellfish: ["shellfish"] };
 /** Common other spellings of words that appear in the menus. A fixed list, not fuzzy matching: nothing is guessed. */
 const SPELLINGS: Record<string, string> = {
   vegetable: "veg", biriyani: "biryani", briyani: "biryani", biriani: "biryani", biryanee: "biryani",
@@ -94,7 +94,11 @@ export const queryPrice = (q: string): number | undefined => {
 
 /** Strip noise and any word that merely names an allergen the user already excludes ("gluten free"). egg stays: "egg curry" is a dish. */
 export function queryTokens(q: string, excluded: readonly string[]): string[] {
-  const names = q.replace(/\bi['’]m\b/gi, "I am").replace(/\b(?:my\s+)?(?:budget|total)\s*(?:is\s*)?(?:only\s*)?(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi, " ").replace(/\b(?:no|without|avoid|exclude|allergic to|allergy to)\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
+  const names = q.replace(/\bi['’]m\b/gi, "I am")
+    .replace(/\b(?:i\s+have\s+)?(?:a\s+)?(?:(?:serious|severe|mild)\s+)?allerg(?:y|ies)\s+to\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
+    .replace(/\b[\p{L}\p{M}_-]+(?:\s+(?:aur|and)\s+[\p{L}\p{M}_-]+)*\s+se\s+allergy\b/giu, " ")
+    .replace(/\b(?:my\s+)?(?:budget|total)\s*(?:is\s*)?(?:only\s*)?(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi, " ")
+    .replace(/\b(?:no|without|avoid|exclude|allergic to|allergy to)\s+(?:tree\s+)?[\p{L}\p{M}_-]+/giu, " ")
     .replace(/\b[\p{L}\p{M}_-]+(?:\s+|-)(?:allergy|intolerant|free)\b/giu, " ");
   return tokens(names.replace(ETA_PHRASE, " ").replace(PRICE_PHRASE, " ").replace(PARTY_PHRASE, " ").replace(DIET_PHRASE, " ")).filter((t) => !QUERY_NOISE.has(t) && !SORT_WORDS[t] && t !== "top" && !(ALLERGEN_WORDS[t]?.every((a) => excluded.includes(a))))
     .map((t) => {
